@@ -503,3 +503,31 @@ body.in-exam{overflow:hidden;position:fixed;inset:0;width:100%}
 .sa{width:32px;height:32px;border-radius:9px;border:1.5px solid var(--line);background:var(--surface);color:var(--muted);font:inherit;font-weight:700;cursor:pointer}
 .sa:hover{border-color:var(--primary);color:var(--primary)}.sa.on{background:var(--ok);border-color:var(--ok);color:#fff}
 .qrow.incomplete{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:color-mix(in srgb,var(--bad-soft) 40%,var(--surface))}
+
+/* Hình ảnh: đúng cỡ như trong Word (nếu có), không phình to, không tràn */
+.qimg{display:inline-block;vertical-align:middle;max-width:100%;height:auto;margin:4px 0}
+.qimg:not([style]){max-width:min(100%,420px)}
+.opt .ot{min-width:0}.opt .ot .qimg{max-height:none;margin:2px 0}
+.qtext .qimg{margin:6px 0}
+
+/* ============ Logo "Luyện tập trắc nghiệm" ============ */
+.hero-logo{display:inline-block;align-self:flex-start;background:#fff;border-radius:18px;padding:12px 18px;box-shadow:0 6px 20px rgba(0,0,0,.18)}.hero-logo:hover{text-decoration:none}
+.hero-logo img{display:block;width:min(100%,250px);height:auto}
+.rail-logo{height:64px}
+.rail-logo img{width:48px;height:48px;border-radius:14px;background:#fff;padding:3px;object-fit:contain;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.tb-brand .tb-logo{display:block;height:36px;width:auto}
+.tb-brand{background:#fff;border:1px solid var(--line);border-radius:12px;padding:3px 10px}
+@media(max-width:719px){.hero-logo{padding:8px 12px;border-radius:14px}.hero-logo img{width:176px}}
+
+/* ============ Trình soạn: chèn ảnh, lọc, đánh số ============ */
+.qedit textarea.input{resize:vertical;min-height:42px}
+.oe2{display:grid;gap:4px}.oe textarea.input{flex:1}
+.fld-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 2px}
+.img-prev{display:flex;flex-wrap:wrap;gap:8px}.img-prev:empty{display:none}
+.thumb{position:relative;display:inline-block;border:1px solid var(--line);border-radius:10px;padding:4px;background:#fff}
+.thumb img{display:block;max-height:90px;max-width:220px;height:auto;width:auto}
+.thumb .x{position:absolute;top:-8px;right:-8px;width:22px;height:22px;border-radius:50%;border:none;background:var(--bad);color:#fff;font-size:12px;line-height:1;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.qr-n{flex-direction:column}.qr-n small{display:block;font-size:.58rem;font-weight:600;color:var(--muted);line-height:1}
+.qr-n:has(small){height:40px}
+.qcount{margin:2px 2px 8px}
+.drop.over{border-color:var(--primary);background:var(--primary-soft)}

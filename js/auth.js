@@ -33,8 +33,7 @@ export async function renderLogin(root) {
     <div class="auth-wrap"><div class="auth-theme">${themeBtn()}</div>
       <div class="auth">
         <aside class="auth-hero">
-          <div class="brand-mark">${ic('book', 26)}</div>
-          <h1>${esc(SITE_NAME)}</h1>
+          <a class="hero-logo" href="#/"><img src="img/logo.png" alt="Luyện tập trắc nghiệm"></a>
           <p>Luyện đề trắc nghiệm mọi lúc, mọi nơi. Theo dõi tiến độ và kết quả của bạn.</p>
           <ul>
             <li>${ic('bolt', 16)} Làm bài mượt trên điện thoại và máy tính</li>

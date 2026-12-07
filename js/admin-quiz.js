@@ -1,12 +1,12 @@
 // Trình soạn đề (2 tab): Câu hỏi · Giao bài & cài đặt
 import { db, F } from './fb.js';
 import { go } from './state.js';
-import { esc, KEYS, finalize, mergeQuestions, newQuestionId, toLocalInput, fromLocalInput, audienceOf, isOn, richText, isValidQuestion, questionProblem } from './lib.js';
+import { esc, KEYS, finalize, mergeQuestions, newQuestionId, toLocalInput, fromLocalInput, audienceOf, isOn, richText, isValidQuestion, questionProblem, dupKey, foldText, stripImages } from './lib.js';
 import { getQuiz, getContentFull, saveContent, saveImages, deleteQuizContent, getClasses, getAll, pathOf, getFolders } from './data.js';
-import { parseFile, exportQuestionsXlsx, exportQuestionsWord, exportQuestionsPdf, downloadTemplate, downloadWordTemplate } from './importer.js';
+import { parseFile, parseMany, imageFileToDataUri, exportQuestionsXlsx, exportQuestionsWord, exportQuestionsPdf, downloadTemplate, downloadWordTemplate } from './importer.js';
 import { mountResults } from './admin-results.js';
 import { ic } from './icons.js';
-import { toast, modal, confirmBox, loading, empty, renderMath } from './ui.js';
+import { toast, modal, confirmBox, promptBox, loading, empty, renderMath } from './ui.js';
 import { mountAssignPicker, applyAssign, audienceChips, copyQuizLink } from './adminui.js';
 
 const TABS = [['results', 'Kết quả', 'chart'], ['questions', 'Câu hỏi', 'list'], ['settings', 'Giao bài & cài đặt', 'send']];
@@ -46,39 +46,99 @@ export async function renderQuizEditor(root, p, q) {
 async function tabQuestions({ id, quiz, box }) {
   box.innerHTML = loading();
   const full = await getContentFull(id);
-  let qs = full.questions, imgs = full.imgs, shown = 50, editing = null, isNew = false, onlyBad = false;
+  let qs = full.questions, imgs = full.imgs, shown = 50, editing = null, isNew = false, search = '', filter = 'all', pending = {}, fileTarget = '';
   const persist = async () => { await saveContent(id, qs); };
+  const allImgs = () => ({ ...imgs, ...pending });
+  const textOf = (x) => [x.q, x.A, x.B, x.C, x.D, x.exp].map((v) => stripImages(v || '')).join(' ');
+  const hasImg = (x) => /!\[[^\]]*\]\(img:/.test([x.q, x.A, x.B, x.C, x.D, x.exp].join(' '));
 
+  // ---------- Lọc / tìm ----------
+  const FILTERS = [['all', 'Tất cả câu'], ['bad', 'Chưa hoàn chỉnh'], ['img', 'Có hình ảnh'], ['code', 'Có đoạn mã'], ['noexp', 'Chưa có lời giải'], ['dup', 'Câu trùng nhau'], ['A', 'Đáp án đúng là A'], ['B', 'Đáp án đúng là B'], ['C', 'Đáp án đúng là C'], ['D', 'Đáp án đúng là D']];
+  function visible() {
+    const t = foldText(search.trim()), cnt = new Map(); qs.forEach((x) => cnt.set(dupKey(x), (cnt.get(dupKey(x)) || 0) + 1));
+    return qs.map((x, i) => [x, i]).filter(([x]) => {
+      if (t && !foldText(textOf(x)).includes(t)) return false;
+      if (filter === 'bad') return !isValidQuestion(x);
+      if (filter === 'img') return hasImg(x);
+      if (filter === 'code') return /```/.test([x.q, x.A, x.B, x.C, x.D].join(' '));
+      if (filter === 'noexp') return !String(x.exp || '').trim();
+      if (filter === 'dup') return cnt.get(dupKey(x)) > 1;
+      return filter === 'all' || x.ans === filter;
+    });
+  }
+
+  // ---------- Form sửa câu (có chèn ảnh) ----------
+  const tools = (fid) => `<div class="fld-tools"><button type="button" class="btn sm" data-act="pickimg" data-f="${fid}">${ic('upload', 14)} Chèn ảnh</button><span class="muted s">hoặc dán (Ctrl+V) / kéo thả ảnh vào ô</span></div><div class="img-prev" id="pv-${fid}"></div>`;
   function editForm(x) {
-    return `<div class="qedit"><label class="field"><span>Nội dung câu hỏi <small>(công thức: $x^2$)</small></span><textarea class="input" id="e-q" rows="3">${esc(x.q)}</textarea></label>
-      <div class="opt-edit">${KEYS.map((k) => `<label class="oe"><input type="radio" name="e-ans" value="${k}" ${x.ans === k ? 'checked' : ''}><b>${k}</b><input class="input" id="e-${k}" value="${esc(x[k])}" placeholder="Đáp án ${k}"></label>`).join('')}</div>
+    return `<div class="qedit"><label class="field"><span>Nội dung câu hỏi <small>(công thức: $x^2$ · mã: đặt trong dòng \`\`\`)</small></span><textarea class="input" id="e-q" rows="3">${esc(x.q)}</textarea></label>${tools('e-q')}
+      <div class="opt-edit">${KEYS.map((k) => `<div class="oe2"><label class="oe"><input type="radio" name="e-ans" value="${k}" ${x.ans === k ? 'checked' : ''}><b>${k}</b><textarea class="input" id="e-${k}" rows="1" placeholder="Đáp án ${k}">${esc(x[k])}</textarea></label>${tools('e-' + k)}</div>`).join('')}</div>
       <p class="muted s">Bấm vào nút tròn bên cạnh đáp án đúng.</p>
-      <label class="field"><span>Giải thích <small>(không bắt buộc)</small></span><textarea class="input" id="e-exp" rows="2">${esc(x.exp || '')}</textarea></label>
+      <label class="field"><span>Giải thích <small>(không bắt buộc)</small></span><textarea class="input" id="e-exp" rows="2">${esc(x.exp || '')}</textarea></label>${tools('e-exp')}
+      <input type="file" id="e-file" accept="image/*" multiple hidden>
       <div class="row"><button class="btn primary" data-act="save">${ic('check', 16)} Lưu câu</button><button class="btn" data-act="cancel">Hủy</button></div></div>`;
   }
+  function renderPrev(fid) {
+    const el = box.querySelector('#' + fid), pv = box.querySelector('#pv-' + fid); if (!el || !pv) return;
+    const all = allImgs();
+    pv.innerHTML = [...el.value.matchAll(/!\[([^\]]*)\]\(img:([\w-]+)\)/g)].map((m) => `<span class="thumb"><img src="${all[m[2]] || ''}" alt="hình"><button type="button" class="x" data-act="rmimg" data-f="${fid}" data-id="${m[2]}" title="Gỡ ảnh này">✕</button></span>`).join('');
+  }
+  const renderAllPrev = () => box.querySelectorAll('.qedit textarea').forEach((t) => renderPrev(t.id));
+  function insertAtCaret(el, text) {
+    const v = el.value, a = el.selectionStart ?? v.length, b = el.selectionEnd ?? v.length, before = v.slice(0, a), after = v.slice(b);
+    const pre = before && !before.endsWith('\n') ? '\n' : '', post = after && !after.startsWith('\n') ? '\n' : '';
+    el.value = before + pre + text + post + after; el.focus();
+    const pos = (before + pre + text).length; el.setSelectionRange(pos, pos);
+  }
+  async function addImageFile(file, fid) {
+    if (!/^image\//.test(file.type)) return toast('Chỉ chèn được file ảnh.', 'error');
+    const { id: iid, uri, w } = await imageFileToDataUri(file);
+    if (uri.length > 600000) return toast('Ảnh quá lớn (trên ~450KB sau khi nén). Hãy dùng ảnh nhỏ hơn.', 'error');
+    pending[iid] = uri; insertAtCaret(box.querySelector('#' + fid), `![${w ? Math.min(w, 480) : ''}](img:${iid})`); renderPrev(fid);
+  }
+
+  // ---------- Thẻ câu hỏi ----------
   function card(x, i) {
     if (editing === x.id) return `<div class="qrow editing" data-id="${x.id}"><div class="qr-n">${i + 1}</div><div class="qr-b">${editForm(x)}</div></div>`;
-    const prob = questionProblem(x);
-    return `<div class="qrow ${prob ? 'incomplete' : ''}" data-id="${x.id}"><div class="qr-n">${i + 1}</div><div class="qr-b">${prob ? `<span class="tag bad" style="margin-bottom:6px">${ic('alert', 13)} Chưa hoàn chỉnh: ${esc(prob)}</span>` : ''}<div class="qr-q rt">${richText(x.q, imgs)}</div>
-      <div class="qr-o">${KEYS.filter((k) => x[k]).map((k) => { const ml = /\n|```|!\[\]\(img:/.test(x[k]); return `<span class="${k === x.ans ? 'ok' : ''} ${ml ? 'ml' : ''}"><b>${k}</b> ${ml ? richText(x[k], imgs) : esc(x[k])}</span>`; }).join('')}</div>
+    const prob = questionProblem(x), im = allImgs();
+    return `<div class="qrow ${prob ? 'incomplete' : ''}" data-id="${x.id}"><div class="qr-n">${i + 1}${x.srcNo && x.srcNo !== i + 1 ? `<small title="Số câu trong file gốc">gốc ${x.srcNo}</small>` : ''}</div><div class="qr-b">${prob ? `<span class="tag bad" style="margin-bottom:6px">${ic('alert', 13)} Chưa hoàn chỉnh: ${esc(prob)}</span>` : ''}
+      <div class="qr-q rt">${richText(x.q, im)}</div>
+      <div class="qr-o">${KEYS.filter((k) => x[k]).map((k) => { const ml = /\n|```|!\[[^\]]*\]\(img:/.test(x[k]); return `<span class="${k === x.ans ? 'ok' : ''} ${ml ? 'ml' : ''}"><b>${k}</b> ${ml ? richText(x[k], im) : esc(x[k])}</span>`; }).join('')}</div>
       <div class="setans"><span class="muted s">Đáp án đúng:</span>${KEYS.filter((k) => x[k]).map((k) => `<button class="sa ${x.ans === k ? 'on' : ''}" data-act="setans" data-k="${k}" title="Đặt ${k} là đáp án đúng">${k}</button>`).join('')}</div>
-      ${x.exp ? `<div class="qr-e">${ic('sparkle', 13)} ${esc(x.exp)}</div>` : ''}</div>
-      <div class="qr-a"><button class="btn icon ghost sm" data-act="up" title="Lên" ${i === 0 ? 'disabled' : ''}>${ic('left', 15).replace('<svg', '<svg style="transform:rotate(90deg)"')}</button>
-        <button class="btn icon ghost sm" data-act="down" title="Xuống" ${i === qs.length - 1 ? 'disabled' : ''}>${ic('left', 15).replace('<svg', '<svg style="transform:rotate(-90deg)"')}</button>
-        <button class="btn icon ghost sm" data-act="edit" title="Sửa">${ic('edit', 16)}</button><button class="btn icon ghost sm" data-act="del" title="Xóa">${ic('trash', 16)}</button></div></div>`;
+      ${x.exp ? `<div class="qr-e">${ic('sparkle', 13)} ${richText(x.exp, im)}</div>` : ''}</div>
+      <div class="qr-a"><button class="btn icon ghost sm" data-act="up" title="Lên một câu" ${i === 0 ? 'disabled' : ''}>${ic('left', 15).replace('<svg', '<svg style="transform:rotate(90deg)"')}</button>
+        <button class="btn icon ghost sm" data-act="down" title="Xuống một câu" ${i === qs.length - 1 ? 'disabled' : ''}>${ic('left', 15).replace('<svg', '<svg style="transform:rotate(-90deg)"')}</button>
+        <button class="btn icon ghost sm" data-act="moveto" title="Chuyển tới vị trí số…">${ic('move', 16)}</button>
+        <button class="btn icon ghost sm" data-act="dup" title="Nhân bản câu này">${ic('copy', 16)}</button>
+        <button class="btn icon ghost sm" data-act="edit" title="Sửa (kể cả chèn ảnh)">${ic('edit', 16)}</button><button class="btn icon ghost sm" data-act="del" title="Xóa">${ic('trash', 16)}</button></div></div>`;
   }
+  function listHtml() {
+    const vis = visible();
+    return `<div class="muted s qcount">Hiện <b>${vis.length}</b>/${qs.length} câu${filter !== 'all' || search ? ' (đang lọc)' : ''}</div>${vis.length ? vis.slice(0, shown).map(([x, i]) => card(x, i)).join('') : `<div class="card pad">${empty('search', 'Không có câu nào khớp bộ lọc', 'Thử xóa từ khóa hoặc chọn "Tất cả câu".')}</div>`}
+      ${vis.length > shown ? `<div class="row center"><button class="btn" data-act="more">Hiện thêm (${vis.length - shown} câu nữa)</button></div>` : ''}`;
+  }
+  function drawList() { box.querySelector('#qlist').innerHTML = listHtml(); renderMath(box.querySelector('#qlist')); renderAllPrev(); }
   function draw() {
+    const nBad = qs.filter((x) => !isValidQuestion(x)).length;
     box.innerHTML = `<div class="toolbar">
         <button class="btn primary" data-act="add">${ic('plus', 16)} Thêm câu</button>
         <button class="btn" data-act="import">${ic('upload', 16)} Nhập từ file / dán văn bản</button>
-        <button class="btn" data-act="export" ${qs.length ? '' : 'disabled'}>${ic('download', 16)} Tải file về</button>
-        ${qs.some((x) => !isValidQuestion(x)) ? `<button class="btn ${onlyBad ? 'danger' : 'danger-o'}" data-act="bad">${ic('alert', 16)} ${onlyBad ? 'Hiện tất cả' : `Câu chưa hoàn chỉnh (${qs.filter((x) => !isValidQuestion(x)).length})`}</button>` : ''}</div>
-      ${qs.length ? '' : `<div class="card pad">${empty('file', 'Đề chưa có câu hỏi nào', 'Bấm "Thêm câu" để soạn trực tiếp hoặc "Nhập từ file" để tải lên Excel/Word.')}</div>`}
-      <div class="qlist">${(onlyBad ? qs.map((x, i) => [x, i]).filter(([x]) => !isValidQuestion(x)) : qs.map((x, i) => [x, i])).slice(0, shown).map(([x, i]) => card(x, i)).join('')}</div>
-      ${qs.length > shown ? `<div class="row center"><button class="btn" data-act="more">Hiện thêm (${qs.length - shown} câu nữa)</button></div>` : ''}`;
-    renderMath(box);
+        <button class="btn" data-act="sort" ${qs.length > 1 ? '' : 'disabled'}>${ic('list', 16)} Sắp xếp & đánh số</button>
+        <button class="btn" data-act="export" ${qs.length ? '' : 'disabled'}>${ic('download', 16)} Tải file về</button></div>
+      ${qs.length ? `<div class="toolbar"><div class="search grow">${ic('search', 16)}<input class="input" id="qsearch" placeholder="Tìm trong câu hỏi, đáp án, lời giải (không cần gõ dấu)…" value="${esc(search)}"></div>
+        <select class="input w-auto" id="qfilter">${FILTERS.map(([k, t]) => `<option value="${k}" ${filter === k ? 'selected' : ''}>${t}${k === 'bad' && nBad ? ` (${nBad})` : ''}</option>`).join('')}</select></div>` : `<div class="card pad">${empty('file', 'Đề chưa có câu hỏi nào', 'Bấm "Thêm câu" để soạn trực tiếp hoặc "Nhập từ file" để tải lên Excel/Word/PDF.')}</div>`}
+      <div class="qlist" id="qlist">${listHtml()}</div>`;
+    renderMath(box); renderAllPrev();
   }
   const rowId = (e) => e.target.closest('.qrow')?.dataset.id;
+  /** Lưu ảnh nếu có thay đổi: chỉ giữ ảnh còn được dùng. */
+  async function syncImages(extraUsed = true) {
+    const used = new Set(qs.flatMap((x) => [x.q, x.A, x.B, x.C, x.D, x.exp].flatMap((t) => [...String(t || '').matchAll(/\(img:([\w-]+)\)/g)].map((m) => m[1]))));
+    const next = {}; for (const [k, v] of Object.entries({ ...imgs, ...(extraUsed ? pending : {}) })) if (used.has(k)) next[k] = v;
+    const changed = Object.keys(next).length !== Object.keys(imgs).length || Object.keys(next).some((k) => !(k in imgs));
+    imgs = next; pending = {};
+    if (changed) await saveImages(id, imgs);
+  }
+  const moveTo = (i, j) => { const [x] = qs.splice(i, 1); qs.splice(j, 0, x); };
 
   box.onclick = async (e) => {
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -86,37 +146,84 @@ async function tabQuestions({ id, quiz, box }) {
     try {
       if (act === 'add') {
         const nq = { id: newQuestionId(qs), q: '', A: '', B: '', C: '', D: '', ans: '', exp: '' };
-        qs.push(nq); editing = nq.id; isNew = true; shown = Math.max(shown, qs.length); draw();
+        qs.push(nq); editing = nq.id; isNew = true; filter = 'all'; search = ''; shown = Math.max(shown, qs.length); draw();
         box.querySelector('.qrow.editing')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      } else if (act === 'edit') { editing = qid; isNew = false; draw(); }
-      else if (act === 'cancel') { if (isNew) qs = qs.filter((x) => x.id !== editing); editing = null; isNew = false; draw(); }
+      } else if (act === 'edit') { editing = qid; isNew = false; pending = {}; draw(); }
+      else if (act === 'dup') {
+        const c = { ...qs[i], id: newQuestionId(qs) }; delete c.srcNo; qs.splice(i + 1, 0, c); editing = c.id; isNew = true; filter = 'all'; search = ''; draw();
+        box.querySelector('.qrow.editing')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      else if (act === 'cancel') { if (isNew) qs = qs.filter((x) => x.id !== editing); editing = null; isNew = false; pending = {}; draw(); }
+      else if (act === 'pickimg') { fileTarget = b.dataset.f; box.querySelector('#e-file').click(); }
+      else if (act === 'rmimg') {
+        const el = box.querySelector('#' + b.dataset.f); el.value = el.value.replace(new RegExp(`!\\[[^\\]]*\\]\\(img:${b.dataset.id}\\)\\n?`, 'g'), '').replace(/^\n+/, ''); renderPrev(b.dataset.f);
+      }
       else if (act === 'save') {
         const g = (s) => box.querySelector(s).value;
-        const r = finalize([{ id: qid, q: g('#e-q'), A: g('#e-A'), B: g('#e-B'), C: g('#e-C'), D: g('#e-D'), ans: box.querySelector('input[name=e-ans]:checked')?.value, exp: g('#e-exp') }]);
+        const r = finalize([{ id: qid, q: g('#e-q'), A: g('#e-A'), B: g('#e-B'), C: g('#e-C'), D: g('#e-D'), ans: box.querySelector('input[name=e-ans]:checked')?.value, exp: g('#e-exp'), num: qs[i].srcNo }]);
         if (!r.questions.length) return toast(r.errors[0] || 'Câu hỏi chưa hợp lệ.', 'error');
         qs[i] = { ...r.questions[0], id: qid }; editing = null; isNew = false;
-        await persist(); draw();
+        await syncImages(); await persist(); draw();
         const pr = questionProblem(qs[i]); if (pr) toast(`Đã lưu, nhưng câu này chưa hoàn chỉnh (${pr}) nên học viên chưa làm được.`, 'info', 6000); else toast('Đã lưu câu hỏi.', 'success');
       } else if (act === 'del') {
         if (!(await confirmBox(`Xóa câu ${i + 1}?`, 'Xóa', true))) return;
-        qs.splice(i, 1); await persist(); draw();
+        qs.splice(i, 1); await syncImages(false); await persist(); draw();
       } else if (act === 'up' || act === 'down') {
         const j = act === 'up' ? i - 1 : i + 1; if (j < 0 || j >= qs.length) return;
-        [qs[i], qs[j]] = [qs[j], qs[i]]; await persist(); draw();
-      } else if (act === 'more') { shown += 50; draw(); }
-      else if (act === 'bad') { onlyBad = !onlyBad; draw(); }
-      else if (act === 'setans') { if (i >= 0) { qs[i] = { ...qs[i], ans: b.dataset.k }; await persist(); draw(); } }
+        moveTo(i, j); await persist(); drawList();
+      } else if (act === 'moveto') {
+        const v = await promptBox(`Chuyển câu ${i + 1}`, `Vị trí mới (từ 1 đến ${qs.length})`, String(i + 1), 'Chuyển');
+        const j = Math.round(+v) - 1; if (!v || !(j >= 0 && j < qs.length) || j === i) return;
+        moveTo(i, j); await persist(); drawList(); toast(`Đã chuyển tới vị trí ${j + 1}.`, 'success');
+      } else if (act === 'more') { shown += 50; drawList(); }
+      else if (act === 'setans') { if (i >= 0) { qs[i] = { ...qs[i], ans: b.dataset.k }; await persist(); drawList(); } }
+      else if (act === 'sort') {
+        const hasSrc = qs.some((x) => x.srcNo);
+        const v = await modal({
+          title: 'Sắp xếp & đánh số lại', okText: 'Áp dụng',
+          html: `<p class="muted" style="margin-top:0">Số thứ tự câu (1, 2, 3…) luôn tự cập nhật theo vị trí. Chọn cách sắp xếp lại:</p>
+            <label class="check"><input type="radio" name="so" value="src" ${hasSrc ? 'checked' : 'disabled'}> Theo <b>số câu gốc</b> trong file (vd Câu 151, 152…) ${hasSrc ? '' : '<small class="muted">(đề này chưa có số gốc)</small>'}</label>
+            <label class="check"><input type="radio" name="so" value="shuffle" ${hasSrc ? '' : 'checked'}> <b>Xáo trộn</b> ngẫu nhiên</label>
+            <label class="check"><input type="radio" name="so" value="reverse"> <b>Đảo ngược</b> thứ tự (câu cuối lên đầu)</label>
+            <label class="check"><input type="radio" name="so" value="clear" ${hasSrc ? '' : 'disabled'}> <b>Bỏ số gốc</b>, chỉ dùng số 1, 2, 3… (không đổi vị trí)</label>`,
+          onOk: (m) => m.querySelector('input[name=so]:checked')?.value,
+        });
+        if (!v) return;
+        if (v === 'src') qs.sort((a, b2) => (a.srcNo || 1e9) - (b2.srcNo || 1e9));
+        else if (v === 'shuffle') for (let k = qs.length - 1; k > 0; k--) { const r = Math.floor(Math.random() * (k + 1)); [qs[k], qs[r]] = [qs[r], qs[k]]; }
+        else if (v === 'reverse') qs.reverse();
+        else if (v === 'clear') qs = qs.map(({ srcNo, ...rest }) => rest);
+        await persist(); draw(); toast('Đã sắp xếp lại và đánh số lại câu hỏi.', 'success');
+      }
       else if (act === 'export') exportDialog(quiz.title, qs, imgs);
       else if (act === 'import') {
         const r = await importModal(qs.length);
         if (!r) return;
-        const hasImg = Object.keys(r.images || {}).length;
-        if (hasImg || r.replace) { imgs = r.replace ? { ...(r.images || {}) } : { ...imgs, ...(r.images || {}) }; await saveImages(id, imgs); }
+        const nImg = Object.keys(r.images || {}).length;
+        imgs = r.replace ? { ...(r.images || {}) } : { ...imgs, ...(r.images || {}) };
         qs = r.replace ? r.questions : mergeQuestions(qs, r.questions);
-        await persist(); draw(); toast(`Đã nhập ${r.questions.length} câu${hasImg ? ` và ${hasImg} hình ảnh` : ''}.`, 'success');
+        if (nImg || r.replace) await saveImages(id, imgs);
+        await persist(); draw(); toast(`Đã nhập ${r.questions.length} câu${nImg ? ` và ${nImg} hình ảnh` : ''}.`, 'success');
       }
     } catch (err) { toast(err.message, 'error'); }
   };
+  box.oninput = (e) => {
+    if (e.target.id === 'qsearch') { search = e.target.value; shown = 50; drawList(); }
+    else if (e.target.closest?.('.qedit') && e.target.tagName === 'TEXTAREA') renderPrev(e.target.id);
+  };
+  box.onchange = async (e) => {
+    if (e.target.id === 'qfilter') { filter = e.target.value; shown = 50; drawList(); }
+    else if (e.target.id === 'e-file') { const files = [...e.target.files]; e.target.value = ''; for (const f of files) await addImageFile(f, fileTarget).catch((err) => toast(err.message, 'error')); }
+  };
+  box.addEventListener('paste', (e) => {
+    const t = e.target; if (!t.id || !t.id.startsWith('e-')) return;
+    const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); addImageFile(f, t.id).catch((err) => toast(err.message, 'error')); }
+  });
+  box.addEventListener('dragover', (e) => { if (e.target.id?.startsWith('e-') && [...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
+  box.addEventListener('drop', (e) => {
+    const t = e.target; if (!t.id || !t.id.startsWith('e-')) return;
+    const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); addImageFile(f, t.id).catch((err) => toast(err.message, 'error')); }
+  });
   draw();
 }
 
@@ -136,11 +243,11 @@ function exportDialog(title, qs, imgs) {
 }
 
 function importModal(existing) {
-  let res = null;
+  let res = null, reading = false;
   return modal({
     title: 'Nhập câu hỏi', wide: true, okText: 'Áp dụng',
     html: `<div class="seg"><button class="on" data-t="file">Tải file lên</button><button data-t="paste">Dán văn bản từ Word</button></div>
-      <div id="p-file"><label class="drop">${ic('upload', 30)}<b>Chọn file Excel, Word, PDF…</b><span>.xlsx · .docx · .pdf · .csv · .json · .txt</span><input type="file" id="fi" hidden accept=".xlsx,.xls,.csv,.json,.docx,.pdf,.txt"></label>
+      <div id="p-file"><label class="drop">${ic('upload', 30)}<b>Chọn hoặc kéo thả file vào đây (chọn được nhiều file)</b><span>.xlsx · .docx · .pdf · .csv · .json · .txt</span><input type="file" id="fi" hidden multiple accept=".xlsx,.xls,.csv,.json,.docx,.pdf,.txt"></label>
         <p class="muted s">Excel: cột STT, Mã câu, Câu hỏi, A, B, C, D, Đáp án, Giải thích. Word: gạch chân đáp án đúng hoặc ghi dòng "Đáp án: A". PDF cần có dòng "Đáp án: …" (PDF không lưu được gạch chân).</p>
         <div class="row"><button class="btn sm" type="button" id="tplX">Tải Excel mẫu</button><button class="btn sm" type="button" id="tplW">Tải Word mẫu</button></div></div>
       <div id="p-paste" class="hide"><textarea class="input" id="tx" rows="9" placeholder="Câu 1: Thủ đô của Việt Nam?&#10;A. Hà Nội&#10;B. Huế&#10;C. Đà Nẵng&#10;D. Cần Thơ&#10;Đáp án: A&#10;Giải thích: …"></textarea><button class="btn" id="parse" style="margin-top:8px">Phân tích văn bản</button></div>
@@ -159,16 +266,24 @@ function importModal(existing) {
         m.querySelector('#p-file').classList.toggle('hide', b.dataset.t !== 'file');
         m.querySelector('#p-paste').classList.toggle('hide', b.dataset.t !== 'paste');
       }));
-      m.querySelector('#fi').onchange = async (e) => {
-        const f = e.target.files[0]; if (!f) return;
-        try { show(await parseFile(f)); } catch (err) { res = null; m.querySelector('#pv').innerHTML = `<div class="note warn" style="margin-top:12px">${ic('alert', 16)}<span>${esc(err.message)}</span></div>`; }
+      const loadFiles = async (files) => {
+        if (!files.length) return;
+        reading = true; res = null;
+        m.querySelector('#pv').innerHTML = `<div class="note" style="margin-top:12px">${ic('refresh', 16)}<span>Đang đọc ${files.length} file…</span></div>`;
+        try { show(await parseMany(files)); reading = false; } catch (err) { reading = false; res = null; m.querySelector('#pv').innerHTML = `<div class="note warn" style="margin-top:12px">${ic('alert', 16)}<span>${esc(err.message)}</span></div>`; }
       };
+      m.querySelector('#fi').onchange = (e) => loadFiles([...e.target.files]);
+      const dz = m.querySelector('.drop');
+      ['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('over'); }));
+      dz.addEventListener('drop', (e) => loadFiles([...(e.dataTransfer?.files || [])]));
       m.querySelector('#parse').onclick = async () => {
         const { parseQuestionText } = await import('./lib.js');
         show(parseQuestionText(m.querySelector('#tx').value));
       };
     },
     onOk: (m) => {
+      if (reading) throw new Error('Đang đọc file, vui lòng đợi vài giây rồi bấm Áp dụng.');
       if (!res || !res.questions.length) throw new Error('Chưa có câu hỏi hợp lệ để nhập.');
       return { questions: res.questions, images: res.images || {}, replace: m.querySelector('input[name=md]:checked')?.value === 'rep' };
     },

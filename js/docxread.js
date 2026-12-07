@@ -90,6 +90,14 @@ function findRid(n) {
   for (const k of els(n)) { const r = findRid(k); if (r) return r; }
   return '';
 }
+/** Bề rộng hiển thị của hình trong Word (px @96dpi), để web hiện đúng cỡ gốc. */
+function findWidth(n) {
+  if (n.name === 'wp:extent') return Math.round((+attr(n, 'cx') || 0) / 9525);
+  if (n.name === 'v:shape') { const m = String(attr(n, 'style') || '').match(/width:\s*([\d.]+)(pt|px)/); if (m) return Math.round(+m[1] * (m[2] === 'pt' ? 96 / 72 : 1)); }
+  for (const k of els(n)) { const w = findWidth(k); if (w) return w; }
+  return 0;
+}
+const imgTok = (n, rid) => { const w = findWidth(n); return `![${w >= 20 && w <= 900 ? w : ''}](img:@${rid})`; };
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml' };
 function hashId(u8) { let h = 2166136261 >>> 0; for (let i = 0; i < u8.length; i++) { h ^= u8[i]; h = Math.imul(h, 16777619) >>> 0; } return 'i' + h.toString(36) + u8.length.toString(36); }
 
@@ -107,7 +115,7 @@ function runInfo(r) {
     else if (k.name === 'w:tab') t += '\t';
     else if (k.name === 'w:br' || k.name === 'w:cr') t += '\n';
     else if (k.name === 'w:noBreakHyphen') t += '-';
-    else if (['w:drawing', 'w:pict', 'mc:AlternateContent', 'w:object'].includes(k.name)) { const rid = findRid(k); if (rid) t += `![](img:@${rid})`; } // hình nằm trong đoạn chữ
+    else if (['w:drawing', 'w:pict', 'mc:AlternateContent', 'w:object'].includes(k.name)) { const rid = findRid(k); if (rid) t += imgTok(k, rid); } // hình nằm trong đoạn chữ
   }
   if (va === 'superscript') t = script(SUP, '^', t); else if (va === 'subscript') t = script(SUB, '_', t);
   return { t, u };
@@ -117,7 +125,7 @@ function collect(n, segs) {
     if (k.name === 'w:r') segs.push(runInfo(k));
     else if (k.name === 'm:oMath') segs.push({ t: '$' + omml(k).replace(/\s+/g, ' ').trim() + '$', u: false });
     else if (k.name === 'm:oMathPara') collect(k, segs);
-    else if (k.name === 'w:drawing' || k.name === 'w:pict') { const rid = findRid(k); if (rid) segs.push({ t: `![](img:@${rid})`, u: false }); }
+    else if (k.name === 'w:drawing' || k.name === 'w:pict') { const rid = findRid(k); if (rid) segs.push({ t: imgTok(k, rid), u: false }); }
     else if (['w:pPr', 'w:rPr', 'w:del', 'w:instrText', 'm:oMathParaPr'].includes(k.name)) continue;
     else collect(k, segs); // hyperlink, smartTag, ins, sdt…
   }
@@ -159,7 +167,7 @@ export async function docxToDoc(buf) {
       let id = '';
       const tg = rel[rid], path = tg ? (tg.startsWith('/') ? tg.slice(1) : 'word/' + tg.replace(/^\.\//, '')) : '', ext = path.split('.').pop().toLowerCase();
       if (path && MIME[ext]) { const data = await readZipEntry(buf, path); if (data) { id = hashId(data); images[id] = { mime: MIME[ext], data }; } } // EMF/WMF: trình duyệt không hiện được → bỏ
-      text = text.split(`![](img:@${rid})`).join(id ? `![](img:${id})` : '');
+      text = text.replace(new RegExp(`!\\[(\\d*)\\]\\(img:@${rid}\\)`, 'g'), (m0, w) => (id ? `![${w}](img:${id})` : ''));
     }
   }
   return { text, images };

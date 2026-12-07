@@ -17,6 +17,27 @@ async function toDataUri(mime, data) {
   }
   return `data:${mime};base64,${b64(data)}`;
 }
+/** Ảnh chọn từ máy / dán từ clipboard → { id, uri, w } (nén gọn, id theo nội dung). */
+export async function imageFileToDataUri(file) {
+  const data = new Uint8Array(await file.arrayBuffer());
+  let w = 0; try { const bm = await createImageBitmap(file); w = bm.width; } catch (e) { /* không đọc được kích thước */ }
+  const uri = await toDataUri(file.type || 'image/png', data);
+  let h = 2166136261 >>> 0; for (let i = 0; i < uri.length; i += 7) { h ^= uri.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return { id: 'i' + h.toString(36) + uri.length.toString(36), uri, w };
+}
+/** Nhiều file cùng lúc → gộp kết quả (id câu không trùng nhau). */
+export async function parseMany(files) {
+  const out = { questions: [], errors: [], warnings: [], images: {} }, used = new Set(); let k = 0;
+  for (const f of files) {
+    const tag = files.length > 1 ? `[${f.name}] ` : '';
+    try {
+      const r = await parseFile(f); k++;
+      r.questions.forEach((q) => { let id = q.id, n = 2; while (used.has(id)) id = `${q.id}_${n++}`; used.add(id); out.questions.push({ ...q, id }); });
+      out.errors.push(...r.errors.map((x) => tag + x)); out.warnings.push(...(r.warnings || []).map((x) => tag + x)); Object.assign(out.images, r.images || {});
+    } catch (err) { out.errors.push(`${tag}${err.message}`); }
+  }
+  return out;
+}
 /** Chỉ giữ các ảnh thực sự được câu hỏi dùng. */
 async function packImages(images, questions) {
   const used = new Set(questions.flatMap((q) => [q.q, q.exp, ...KEYS.map((k) => q[k])].flatMap(imageIds))), out = {};

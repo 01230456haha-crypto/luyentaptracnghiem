@@ -31,14 +31,12 @@ function channelsOf(q, folders, profile, uid) {
 function examRow(q, attempts) {
   const done = attempts.filter((a) => a.quizId === q.id && a.status === 'submitted' && !a.retry).sort((a, b) => b.submittedAt - a.submittedAt);
   const l = done[0], acc = quizAccess(q, Date.now(), attempts.filter((a) => a.quizId === q.id && !a.retry).length);
+  const running = attempts.some((a) => a.quizId === q.id && stillRunning(a));
   return `<a class="exam-row ${acc.ok ? '' : 'off'}" href="#/quiz/${q.id}" data-t="${esc(norm(q.title))}"><span class="er-ic mode-${q.mode}">${ic(q.mode === 'practice' ? 'sparkle' : 'file', 24)}</span>
     <div class="er-b"><b>${esc(q.title)}</b>
       <span>${l ? `Điểm của bạn: <b class="${scoreClass(l)}">${fmtScore(l.score)}</b>` : '<span class="muted">Chưa làm</span>'}</span>
       ${q.openAt || q.closeAt ? `<span class="muted">Thời gian vào thi: ${timeText(q)}</span>` : ''}
-      ${acc.ok ? '' : `<span class="tag warn">${esc(acc.reason)}</span>`}</div></a>`;
-}
-function resumeBanner(running) {
-  return running.length ? `<div class="resume">${running.map((a) => `<a class="resume-i" href="#/exam/${a.id}">${ic('play', 18)}<div><b>Tiếp tục: ${esc(a.quizTitle)}</b><span>Đã làm ${Object.keys(a.answers || {}).length}/${a.total} câu</span></div>${ic('right', 18)}</a>`).join('')}</div>` : '';
+      ${running ? '<span class="tag warn">Đang làm dở — bấm để tiếp tục</span>' : ''}${acc.ok ? '' : `<span class="tag warn">${esc(acc.reason)}</span>`}</div></a>`;
 }
 async function loadAll() {
   const guest = isGuest(), admin = isAdmin();
@@ -52,7 +50,6 @@ async function loadAll() {
 export async function renderHome(root) {
   root.innerHTML = loading();
   const { admin, folders, attempts, vis } = await loadAll();
-  const running = attempts.filter(stillRunning).sort((a, b) => b.startedAt - a.startedAt);
   const counts = {};
   if (admin) counts['@all'] = vis.length;
   else vis.forEach((q) => channelsOf(q, folders, state.profile, state.user.uid).forEach((k) => (counts[k] = (counts[k] || 0) + 1)));
@@ -61,7 +58,6 @@ export async function renderHome(root) {
   const card = (k) => `<a class="class-card" href="#/class/${encodeURIComponent(k)}" style="--h:${k.startsWith('@') ? 215 : (k.split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0))}"><div class="cc-ic">${ic(k === '@free' ? 'sparkle' : k === '@own' ? 'user' : 'book', 22)}</div><b>${esc(chTitle(k))}</b><div class="cc-m"><span>${ic('file', 14)} ${counts[k]} đề thi</span></div></a>`;
 
   root.innerHTML = `<div class="page-h"><h1 class="ptitle">Danh sách lớp</h1>${vis.length ? `<div class="search">${ic('search', 16)}<input class="input" id="q" placeholder="Tìm đề thi"></div>` : ''}</div>
-    ${resumeBanner(running)}
     <div id="chs">${keys.length ? `<div class="grid class-grid">${keys.map(card).join('')}</div>` : `<div class="card pad">${empty('book', 'Chưa có đề nào được giao cho bạn', 'Khi giáo viên giao bài, lớp và đề sẽ hiện ở đây.')}</div>`}</div>
     <div id="found" class="hide"></div>`;
   root.oninput = debounce((e) => {
@@ -85,12 +81,10 @@ export async function renderClass(root, p) {
   const chain = folderChain(folders, fid).reverse();
   const base = '#/class/' + encodeURIComponent(key);
   if (fid && !chain.length) { root.innerHTML = `<div class="card pad">${empty('alert', 'Không tìm thấy thư mục')}<a class="btn" href="${base}">Quay lại</a></div>`; return; }
-  const running = fid ? [] : attempts.filter(stillRunning);
   root.innerHTML = `<a class="back" href="${fid && chain.length > 1 ? base + '/f/' + chain[chain.length - 2].id : fid ? base : '#/'}">${ic('left', 16)} Quay lại</a>
     <div class="page-h"><div><h1 class="ptitle">${fid ? esc(chain[chain.length - 1].name) : esc(chTitle(key))}</h1>
       <div class="crumbs">${ic('book', 15)}<a href="#/">Danh sách lớp</a><span>/</span><a href="${base}">${esc(chTitle(key))}</a>${chain.map((c) => `<span>/</span><a href="${base}/f/${c.id}">${esc(c.name)}</a>`).join('')}</div></div>
       ${subs.length + qs.length > 3 ? `<div class="search">${ic('search', 16)}<input class="input" id="q" placeholder="Tìm trong mục này"></div>` : ''}</div>
-    ${resumeBanner(running)}
     ${subs.length ? `<div class="fold-grid">${subs.map((f) => `<a class="fold-card" href="${base}/f/${f.id}" data-t="${esc(norm(f.name))}"><span class="fc-ic">${ic('folder', 22)}</span><div><b>${esc(f.name)}</b><span>${countIn(f)} đề thi</span></div></a>`).join('')}</div>` : ''}
     ${qs.length ? `<div class="card pad"><div class="er-list">${qs.map((q) => examRow(q, attempts)).join('')}</div></div>` : ''}
     ${!subs.length && !qs.length ? `<div class="card pad">${empty('folder', 'Chưa có đề nào ở đây')}</div>` : ''}`;
@@ -158,7 +152,10 @@ export async function renderQuizStart(root, p) {
 // ====================== LỊCH SỬ ======================
 export async function renderHistory(root) {
   root.innerHTML = loading();
-  const list = (await myAttempts()).sort((a, b) => b.startedAt - a.startedAt);
+  const [all, quizzes] = await Promise.all([myAttempts(), getQuizzes(isGuest()).catch(() => null)]);
+  const alive = quizzes ? new Set(quizzes.map((q) => q.id)) : null;
+  // bài đã nộp: luôn giữ (xem lại điểm); bài làm dở của đề đã xóa: ẩn
+  const list = all.filter((a) => a.status === 'submitted' || !alive || alive.has(a.quizId)).sort((a, b) => b.startedAt - a.startedAt);
   root.innerHTML = `<h1 class="ptitle">Lịch sử làm bài</h1>
     ${list.length ? `<div class="card list-card">${list.map((a) => a.status === 'submitted' ? resultRow(a)
       : `<a class="row-item" href="#/exam/${a.id}"><div class="ri-b"><b>${esc(a.quizTitle)}</b><span class="muted">Bắt đầu ${fmtDate(a.startedAt)}</span></div><span class="tag warn">${stillRunning(a) ? 'Đang làm dở' : 'Chưa nộp'}</span></a>`).join('')}</div>`

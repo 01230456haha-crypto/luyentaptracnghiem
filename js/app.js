@@ -58,12 +58,12 @@ function drawShell(path) {
     ? [['/admin/settings', 'Cài đặt', 'settings', (p) => p === '/admin/settings' || p === '/admin/backup']]
     : [['/me', 'Cài đặt', 'settings', (p) => p === '/me']];
   const link = ([h, t, i, on]) => `<a href="#${h}" class="${on(path) ? 'on' : ''}">${ic(i, 22)}<span>${t}</span></a>`;
-  rail.innerHTML = `<a class="rail-logo" href="#${admin ? '/admin/exams' : '/'}" aria-label="Trang chủ">${ic('book', 26)}</a>
+  rail.innerHTML = `<a class="rail-logo" href="#${admin ? '/admin/exams' : '/'}" aria-label="Luyện tập trắc nghiệm - Trang chủ"><img src="img/logo-icon.png" alt=""></a>
     <div class="rail-main">${items.map(link).join('')}</div><div class="rail-bot">${bottom.map(link).join('')}</div>`;
   const role = admin ? 'Giáo viên' : guest ? 'Khách' : 'Học viên';
   const inAdmin = path.startsWith('/admin') || path.startsWith('/result/');
   const swap = admin ? (inAdmin ? `<a class="btn sm tb-link" href="#/">${ic('eye', 15)} Xem như học viên</a>` : `<a class="btn sm tb-link" href="#/admin/exams">${ic('left', 15)} Về quản trị</a>`) : '';
-  topbar.innerHTML = `<a class="tb-brand" href="#${admin ? '/admin/exams' : '/'}"><span class="brand-mark sm">${ic('book', 18)}</span><span>${esc(SITE_NAME)}</span></a>
+  topbar.innerHTML = `<a class="tb-brand" href="#${admin ? '/admin/exams' : '/'}" aria-label="Luyện tập trắc nghiệm - Trang chủ"><img class="tb-logo" src="img/logo.png" alt="Luyện tập trắc nghiệm"></a>
     <div class="tb-r">${swap}${themeBtn()}<a class="tb-user" href="#/me">${avatar(state.profile.displayName, 36)}<div><b>${esc(state.profile.displayName || 'Khách')}</b><span>${role}</span></div></a></div>`;
 }
 

@@ -94,10 +94,10 @@ export function autoFenceBlock(text) {
 }
 
 // ---------- Hình ảnh trong câu hỏi: ![](img:ID); ảnh lưu riêng, hiển thị khi biết ảnh ----------
-const IMG_RE = /!\[[^\]]*\]\(img:([\w-]+)\)/g;
+const IMG_RE = /!\[([^\]]*)\]\(img:([\w-]+)\)/g;
 export const stripImages = (t) => String(t ?? '').replace(IMG_RE, '[hình]');
-export const imageIds = (t) => [...String(t ?? '').matchAll(IMG_RE)].map((m) => m[1]);
-const withImages = (html, imgs) => html.replace(IMG_RE, (m, id) => (imgs && imgs[id] ? `<img class="qimg" alt="hình" loading="lazy" src="${imgs[id]}">` : '<span class="tag">[hình]</span>'));
+export const imageIds = (t) => [...String(t ?? '').matchAll(IMG_RE)].map((m) => m[2]);
+const withImages = (html, imgs) => html.replace(IMG_RE, (m, alt, id) => (imgs && imgs[id] ? `<img class="qimg"${/^\d+$/.test(alt) ? ` style="width:${alt}px"` : ''} alt="hình" loading="lazy" src="${imgs[id]}">` : '<span class="tag">[hình]</span>'));
 
 /** Văn bản → HTML an toàn: khối mã ```...``` và `mã nội dòng`; còn lại giữ xuống dòng. */
 export function richText(s, imgs) {
@@ -200,7 +200,8 @@ export function finalize(items, { strict = false } = {}) {
     const base = id; let n = 2;
     while (used.has(id)) id = `${base}_${n++}`;
     used.add(id);
-    questions.push({ id, q, ...o, ans, exp: normalizeText(it.exp).trim() });
+    const sn = +it.num > 0 ? { srcNo: +it.num } : {}; // số câu ghi trong file gốc (vd 151) — để sắp xếp / đối chiếu
+    questions.push({ id, q, ...o, ans, exp: normalizeText(it.exp).trim(), ...sn });
   });
   return { questions, errors, warnings };
 }
@@ -473,3 +474,8 @@ export function questionsToPrintHtml(title, qs, { withAnswers = true, imgs } = {
 pre.code{font:10pt/1.35 Consolas,"DejaVu Sans Mono",monospace;background:#f3f3f3;border:1px solid #ccc;padding:6pt;margin:4pt 0;white-space:pre;break-inside:avoid}code{font-family:Consolas,"DejaVu Sans Mono",monospace}
 .qimg{max-width:100%;max-height:70mm}</style></head><body><h1>${esc(title)}</h1>${body}</body></html>`;
 }
+
+/** Khóa để phát hiện câu trùng: nội dung đề + các đáp án (bỏ khác biệt hoa/thường, khoảng trắng). */
+export const dupKey = (q) => [q.q, q.A, q.B, q.C, q.D].map((x) => stripImages(x || '').toLowerCase().replace(/\s+/g, ' ').trim()).join('|');
+/** Bỏ dấu tiếng Việt + chữ thường, để tìm kiếm không cần gõ đúng dấu. */
+export const foldText = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
