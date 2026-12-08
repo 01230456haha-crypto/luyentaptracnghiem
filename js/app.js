@@ -64,7 +64,7 @@ function drawShell(path) {
   const inAdmin = path.startsWith('/admin') || path.startsWith('/result/');
   const swap = admin ? (inAdmin ? `<a class="btn sm tb-link" href="#/">${ic('eye', 15)} Xem như học viên</a>` : `<a class="btn sm tb-link" href="#/admin/exams">${ic('left', 15)} Về quản trị</a>`) : '';
   topbar.innerHTML = `<a class="tb-brand" href="#${admin ? '/admin/exams' : '/'}" aria-label="Luyện tập trắc nghiệm - Trang chủ"><img class="tb-logo" src="img/logo.png" alt="Luyện tập trắc nghiệm"></a>
-    <div class="tb-r">${swap}${themeBtn()}<a class="tb-user" href="#/me">${avatar(state.profile.displayName, 36)}<div><b>${esc(state.profile.displayName || 'Khách')}</b><span>${role}</span></div></a></div>`;
+    <div class="tb-r">${swap}${themeBtn()}<a class="tb-user" href="#/me">${avatar(state.profile.displayName, 36, state.profile.photo)}<div><b>${esc(state.profile.displayName || 'Khách')}</b><span>${role}</span></div></a></div>`;
 }
 
 // ---------- Định tuyến ----------

@@ -35,7 +35,7 @@ export async function mountResults(root, { quizId = '', fixed = false } = {}) {
     const touched = new Set(attempts.filter((a) => a.quizId === quizId && !a.retry).map((a) => a.uid));
     const nd = expected.filter((u) => !touched.has(u.id)).sort((a, b) => String(a.displayName).localeCompare(String(b.displayName), 'vi'));
     if (!expected.length) return '';
-    return `<details class="adv" ${nd.length && nd.length <= 12 ? 'open' : ''}><summary>${ic('users', 17)} Chưa làm (${nd.length}/${expected.length} học viên được giao)</summary><div class="adv-b">${nd.length ? `<div class="nd-list">${nd.map((u) => `<a class="nd" href="#/admin/user/${u.id}">${avatar(u.displayName, 28)}<span>${esc(u.displayName)}</span></a>`).join('')}</div>` : '<p class="muted" style="margin:0">Tất cả học viên được giao đã làm bài.</p>'}</div></details>`;
+    return `<details class="adv" ${nd.length && nd.length <= 12 ? 'open' : ''}><summary>${ic('users', 17)} Chưa làm (${nd.length}/${expected.length} học viên được giao)</summary><div class="adv-b">${nd.length ? `<div class="nd-list">${nd.map((u) => `<a class="nd" href="#/admin/user/${u.id}">${avatar(u.displayName, 28, u.photo)}<span>${esc(u.displayName)}</span></a>`).join('')}</div>` : '<p class="muted" style="margin:0">Tất cả học viên được giao đã làm bài.</p>'}</div></details>`;
   }
   function drawLive() {
     const list = live.filter((a) => !quizId || a.quizId === quizId);

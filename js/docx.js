@@ -1,6 +1,6 @@
 // Tạo file Word (.docx) thật ngay trong trình duyệt, không cần thư viện ngoài: gói ZIP (không nén) + XML.
 // Đáp án đúng được GẠCH CHÂN chữ cái (A./B./…) → nhập lại vào hệ thống đọc được đúng như đề giáo viên soạn.
-import { KEYS, stripImages } from './lib.js';
+import { KEYS, TEXSYM, latexToText } from './lib.js';
 
 const enc = new TextEncoder();
 const xesc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -31,51 +31,133 @@ export function makeZip(files) {
   return out;
 }
 
-/** Một đoạn văn: runs = [{t, b, i, u, mono}] */
-function para(runs, { center = false, size = 26, keep = false } = {}) {
-  const r = runs.map((x) => {
-    const rpr = `${x.b ? '<w:b/>' : ''}${x.i ? '<w:i/>' : ''}${x.u ? '<w:u w:val="single"/>' : ''}${x.mono ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' : ''}<w:sz w:val="${x.sz || size}"/>`;
-    const parts = String(x.t).split('\t').map((seg) => `<w:t xml:space="preserve">${xesc(seg)}</w:t>`).join('<w:tab/>');
-    return `<w:r><w:rPr>${rpr}</w:rPr>${parts}</w:r>`;
-  }).join('');
-  return `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}${center ? '<w:jc w:val="center"/>' : ''}<w:spacing w:after="80"/></w:pPr>${r}</w:p>`;
+// ---------- Công thức LaTeX → công thức Word (OMML) ----------
+const xe = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const FUNCS = ['sin', 'cos', 'tan', 'cot', 'log', 'ln', 'lim', 'max', 'min', 'exp', 'arcsin', 'arccos', 'arctan'];
+const NARY = { sum: '∑', prod: '∏', int: '∫', oint: '∮' };
+export function latexToOmml(src) {
+  const S = String(src ?? ''); let i = 0;
+  const run = (t, plain) => `<m:r>${plain ? '<m:rPr><m:sty m:val="p"/></m:rPr>' : ''}<m:t xml:space="preserve">${xe(t)}</m:t></m:r>`;
+  const ws = () => { while (i < S.length && /\s/.test(S[i])) i++; };
+  const xmlOf = (a) => (a ? (a.x ?? run(a.ch)) : '');
+  function raw() { ws(); if (S[i] === '{') { let d = 1, j = i + 1; while (j < S.length && d) { if (S[j] === '{') d++; else if (S[j] === '}') d--; j++; } const t = S.slice(i + 1, j - 1); i = j; return t; } return S[i++] || ''; }
+  function group() { ws(); if (S[i] === '{') { i++; const x = seq('}'); i++; return x; } return xmlOf(atom()); }
+  function atom() {
+    ws(); const c = S[i]; if (c === undefined) return null;
+    if (c === '{') { i++; const x = seq('}'); i++; return { x: x || run('') }; }
+    if (c !== '\\') { i++; return { ch: c }; }
+    i++; let n = '';
+    if (/[A-Za-z]/.test(S[i] || '')) { while (/[A-Za-z]/.test(S[i] || '')) n += S[i++]; } else n = S[i++] || '';
+    if (n === 'frac') { const a = group(), b = group(); return { x: `<m:f><m:num>${a}</m:num><m:den>${b}</m:den></m:f>` }; }
+    if (n === 'sqrt') {
+      ws(); let deg = '';
+      if (S[i] === '[') { const j = S.indexOf(']', i); deg = latexToOmml(S.slice(i + 1, j)); i = j + 1; }
+      const e = group();
+      return { x: deg ? `<m:rad><m:deg>${deg}</m:deg><m:e>${e}</m:e></m:rad>` : `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${e}</m:e></m:rad>` };
+    }
+    if (n === 'left') { const d = S[i++] || '('; const inner = seq(null, true); let e = ')'; if (S.startsWith('\\right', i)) { i += 6; e = S[i++] || ')'; } return { x: `<m:d><m:dPr><m:begChr m:val="${xe(d === '.' ? '' : d)}"/><m:endChr m:val="${xe(e === '.' ? '' : e)}"/></m:dPr><m:e>${inner}</m:e></m:d>` }; }
+    if (['mathrm', 'text', 'mathbf', 'operatorname', 'mathit'].includes(n)) return { x: run(raw(), true) };
+    if (NARY[n]) {
+      let sub = '', sup = '';
+      for (let k = 0; k < 2; k++) { ws(); if (S[i] === '_') { i++; sub = group(); } else if (S[i] === '^') { i++; sup = group(); } }
+      const e = xmlOf(atom());
+      return { x: `<m:nary><m:naryPr><m:chr m:val="${NARY[n]}"/>${sub ? '' : '<m:subHide m:val="1"/>'}${sup ? '' : '<m:supHide m:val="1"/>'}</m:naryPr><m:sub>${sub}</m:sub><m:sup>${sup}</m:sup><m:e>${e}</m:e></m:nary>` };
+    }
+    if (FUNCS.includes(n)) return { x: run(n, true) };
+    if (TEXSYM[n] !== undefined) return { x: run(TEXSYM[n]) };
+    if ([',', ';', ' ', '\\', ':', '!'].includes(n)) return { x: run(' ') };
+    if (['{', '}', '%', '&', '#', '$', '_'].includes(n)) return { ch: n };
+    return { x: run(n) };
+  }
+  function scripts(a) {
+    let sub = null, sup = null;
+    for (;;) { ws(); if (S[i] === '^' && sup === null) { i++; sup = group(); } else if (S[i] === '_' && sub === null) { i++; sub = group(); } else break; }
+    if (sub === null && sup === null) return a;
+    const b = xmlOf(a);
+    const x = sub !== null && sup !== null ? `<m:sSubSup><m:e>${b}</m:e><m:sub>${sub}</m:sub><m:sup>${sup}</m:sup></m:sSubSup>` : sup !== null ? `<m:sSup><m:e>${b}</m:e><m:sup>${sup}</m:sup></m:sSup>` : `<m:sSub><m:e>${b}</m:e><m:sub>${sub}</m:sub></m:sSub>`;
+    return { x, scripted: true };
+  }
+  function seq(stop, stopRight) {
+    const parts = [];
+    for (;;) {
+      ws(); if (i >= S.length || (stop && S[i] === stop) || (stopRight && S.startsWith('\\right', i))) break;
+      const a = atom(); if (!a) break; parts.push(scripts(a));
+    }
+    let out = '', buf = '';
+    for (const p of parts) { if (p.ch !== undefined && !p.scripted) buf += p.ch; else { if (buf) { out += run(buf); buf = ''; } out += xmlOf(p); } }
+    return buf ? out + run(buf) : out;
+  }
+  return seq(null);
 }
 
-/** Văn bản (có thể chứa khối mã ```…```) → các đoạn văn. firstRuns: phần mở đầu trên dòng đầu (vd "Câu 1."). */
-function textParas(text, firstRuns = []) {
+// ---------- Đoạn văn ----------
+function run(t, o = {}) {
+  const rpr = `${o.b ? '<w:b/>' : ''}${o.i ? '<w:i/>' : ''}${o.u ? '<w:u w:val="single"/>' : ''}${o.mono ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' : ''}<w:sz w:val="${o.sz || 26}"/>`;
+  const parts = String(t).split('\t').map((seg) => `<w:t xml:space="preserve">${xesc(seg)}</w:t>`).join('<w:tab/>');
+  return `<w:r><w:rPr>${rpr}</w:rPr>${parts}</w:r>`;
+}
+function para(inner, { center = false, keep = false } = {}) {
+  return `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}${center ? '<w:jc w:val="center"/>' : ''}<w:spacing w:after="80"/></w:pPr>${inner}</w:p>`;
+}
+/** Hình (inline). Kích thước: theo gợi ý trong token (px) hoặc cỡ gốc, tối đa 480px, giữ tỉ lệ. */
+function imgRun(id, hint, ctx) {
+  const im = ctx.images[id]; if (!im) return run('[hình]');
+  let ref = ctx.used.get(id); if (!ref) { ref = { rid: 'rIdImg' + (ctx.used.size + 1), file: `image${ctx.used.size + 1}.${im.ext}`, ext: im.ext }; ctx.used.set(id, ref); ctx.media.push({ ref, data: im.data }); }
+  const nat = im.w || 300, natH = im.h || 100;
+  const wpx = Math.max(16, Math.min(+hint > 0 ? +hint : nat, 480)), hpx = Math.max(8, Math.round(natH * (wpx / nat)));
+  const cx = wpx * 9525, cy = hpx * 9525, n = ctx.nextId++;
+  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="${ref.file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${ref.rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+}
+/** Chữ + công thức $…$ (→ Equation của Word) + hình ![w](img:ID). */
+function segs(text, ctx, o = {}) {
+  let out = '', last = 0, m; const re = /\$\$([^$]+)\$\$|\$([^$\n]+)\$|!\[([^\]]*)\]\(img:([\w-]+)\)/g;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out += run(text.slice(last, m.index), o);
+    out += m[4] ? imgRun(m[4], m[3], ctx) : ctx.mathText ? run(latexToText(m[1] ?? m[2]), o) : `<m:oMath>${latexToOmml(m[1] ?? m[2])}</m:oMath>`; // mathText: công thức viết bằng chữ thường
+    last = re.lastIndex;
+  }
+  return last < text.length ? out + run(text.slice(last), o) : out || run('', o);
+}
+/** Văn bản (có khối mã ```…```) → các đoạn. firstXml: phần mở đầu trên dòng chữ đầu tiên (vd "Câu 1."). */
+function textParas(text, ctx, firstXml = '', o = {}) {
   const out = []; let inCode = false, first = true;
   for (const line of String(text ?? '').split('\n')) {
     if (/^\s*```/.test(line)) { inCode = !inCode; continue; }
-    if (inCode) { out.push(para([{ t: line.replace(/^ +/, (m) => '\u00a0'.repeat(m.length)), mono: true, sz: 22 }])); continue; }
-    out.push(para(first ? [...firstRuns, { t: line }] : [{ t: line }])); first = false;
+    if (inCode) { out.push(para(run(line.replace(/^ +/, (m) => '\u00a0'.repeat(m.length)), { mono: true, sz: 22 }))); continue; }
+    out.push(para((first ? firstXml : '') + segs(line, ctx, o))); first = false;
   }
-  if (first) out.push(para(firstRuns));
+  if (first) out.push(para(firstXml));
   return out;
 }
+function optionParas(k, text, isAns, ctx) {
+  const label = run(`${k}.`, { b: true, u: isAns }) + run('\t');
+  if (/```/.test(text)) return [para(label), ...textParas(text, ctx)];
+  const ls = String(text).split('\n');
+  return [para(label + segs(ls[0], ctx)), ...ls.slice(1).map((l) => para(run('\t') + segs(l, ctx)))];
+}
 
-export function buildQuestionsDocx(title, qs, { intro = [] } = {}) {
-  qs = qs.map((q) => ({ ...q, q: stripImages(q.q), A: stripImages(q.A), B: stripImages(q.B), C: stripImages(q.C), D: stripImages(q.D), exp: stripImages(q.exp) })); // ảnh chưa xuất được ra Word
-  const body = [para([{ t: title, b: true, sz: 32 }], { center: true })];
-  intro.forEach((l) => body.push(para([{ t: l, i: true, sz: 22 }])));
-  if (intro.length) body.push(para([{ t: '' }]));
+export function buildQuestionsDocx(title, qs, { intro = [], images = {}, mathText = false } = {}) {
+  const ctx = { images, used: new Map(), media: [], nextId: 1, mathText };
+  const body = [para(run(title, { b: true, sz: 32 }), { center: true })];
+  intro.forEach((l) => body.push(para(run(l, { i: true, sz: 22 }))));
+  if (intro.length) body.push(para(run('')));
   qs.forEach((q, i) => {
-    body.push(...textParas(q.q, [{ t: `Câu ${i + 1}. `, b: true }]).map((x, k) => (k === 0 ? x.replace('<w:pPr>', '<w:pPr><w:keepNext/>') : x)));
-    KEYS.filter((k) => q[k]).forEach((k) => {
-      const ls = String(q[k]).split('\n');
-      body.push(para([{ t: `${k}.`, b: true, u: k === q.ans }, { t: '\t' + ls[0] }]));
-      ls.slice(1).forEach((l) => body.push(para([{ t: '\t' + l }])));
-    });
-    if (q.exp) body.push(...textParas(q.exp, [{ t: 'Lời giải: ', i: true }]));
-    body.push(para([{ t: '' }]));
+    const qp = textParas(q.q, ctx, run(`Câu ${i + 1}. `, { b: true }));
+    qp[0] = qp[0].replace('<w:pPr>', '<w:pPr><w:keepNext/>'); body.push(...qp);
+    KEYS.filter((k) => q[k]).forEach((k) => body.push(...optionParas(k, q[k], k === q.ans, ctx)));
+    if (q.exp) body.push(...textParas(q.exp, ctx, run('Lời giải: ', { i: true })));
+    body.push(para(run('')));
   });
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
   const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"/><w:sz w:val="26"/><w:szCs w:val="26"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`;
-  const types = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>';
+  const exts = [...new Set(ctx.media.map((m) => m.ref.ext))];
+  const MT = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', gif: 'image/gif' };
+  const types = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.map((e) => `<Default Extension="${e}" ContentType="${MT[e] || 'image/png'}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
   const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
-  const docRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+  const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${ctx.media.map((m) => `<Relationship Id="${m.ref.rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${m.ref.file}"/>`).join('')}</Relationships>`;
   const f = (name, x) => ({ name, data: enc.encode(x) });
-  return makeZip([f('[Content_Types].xml', types), f('_rels/.rels', rels), f('word/document.xml', doc), f('word/styles.xml', styles), f('word/_rels/document.xml.rels', docRels)]);
+  return makeZip([f('[Content_Types].xml', types), f('_rels/.rels', rels), f('word/document.xml', doc), f('word/styles.xml', styles), f('word/_rels/document.xml.rels', docRels), ...ctx.media.map((m) => ({ name: 'word/media/' + m.ref.file, data: m.data }))]);
 }
 export const WORD_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 

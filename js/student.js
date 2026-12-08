@@ -4,7 +4,7 @@ import { state, go, hooks, isGuest, isAdmin, authError } from './state.js';
 import { esc, byName, canSeeQuiz, quizAccess, fmtDate, fmtTime, fmtScore, buildPlan, displayLogin, audienceOf, folderAudience, folderChain, isOn, shuffle, userClasses, isValidQuestion } from './lib.js';
 import { getFolders, getQuizzes, getQuiz, getContent, getAttemptsWhere } from './data.js';
 import { ic } from './icons.js';
-import { toast, modal, loading, empty, avatar, classChip, classChips, debounce, store, applyTheme, currentTheme, isSoundOn, setSound, beep } from './ui.js';
+import { toast, modal, loading, empty, avatar, classChip, classChips, debounce, store, applyTheme, currentTheme, isSoundOn, setSound, beep, pickPhoto } from './ui.js';
 
 const myAttempts = () => getAttemptsWhere('uid', state.user.uid);
 const scoreClass = (a) => ((a.score ?? 0) >= (a.passScore ?? 5) ? 'good' : 'bad');
@@ -115,14 +115,12 @@ export async function renderQuizStart(root, p) {
   const acc = quizAccess(quiz, Date.now(), mine.length);
   const left = quiz.maxAttempts > 0 ? Math.max(0, quiz.maxAttempts - mine.length) : null;
   const practice = quiz.mode === 'practice';
-  const layout = store.get('quiz_layout') === 'scroll' ? 'scroll' : 'step';
   const total = quiz.pickCount > 0 && quiz.pickCount < (quiz.count || 0) ? quiz.pickCount : quiz.count || 0;
   const info = (icon, label, val) => `<div class="info-row">${ic(icon, 18)}<span>${label}</span><b>${val}</b></div>`;
   root.innerHTML = `<a class="back" href="#/">${ic('left', 16)} Quay lại</a>
     <div class="card pad narrow start">
       <h1>${esc(quiz.title)}</h1>${quiz.description ? `<p class="muted pre center-t">${esc(quiz.description)}</p>` : ''}
       <div class="info-list">${info('clock', 'Thời gian làm bài', quiz.minutes > 0 ? quiz.minutes + ' phút' : 'Không giới hạn')}${info('list', 'Số lượng câu hỏi', total)}${info('file', 'Loại đề', practice ? 'Luyện tập' : 'Kiểm tra')}${left !== null ? info('refresh', 'Số lần làm còn lại', left) : ''}${quiz.openAt || quiz.closeAt ? info('clock', 'Thời gian vào thi', timeText(quiz)) : ''}</div>
-      ${!practice && !running && acc.ok ? `<div class="start-layout"><b>Cách hiển thị</b><div class="bigseg sm"><label><input type="radio" name="lay" value="step" ${layout === 'step' ? 'checked' : ''}><span>Từng câu</span></label><label><input type="radio" name="lay" value="scroll" ${layout === 'scroll' ? 'checked' : ''}><span>Cả trang</span></label></div></div>` : ''}
       ${running ? `<a class="btn cta lg block" href="#/exam/${running.id}">${ic('play', 18)} Tiếp tục bài đang làm</a>`
         : acc.ok ? `<button class="btn cta lg block" id="start">${ic('play', 18)} ${practice ? 'Bắt đầu luyện tập' : 'Bắt đầu làm bài'}</button>`
         : `<div class="note warn" style="margin:0">${ic('alert', 16)}<span>${esc(acc.reason)}</span></div>`}
@@ -135,8 +133,7 @@ export async function renderQuizStart(root, p) {
       if (!qs.length) throw new Error('Đề này chưa có câu hỏi hoàn chỉnh.');
       const sq = isOn(quiz.shuffleQ), sa = isOn(quiz.shuffleA);
       const base = quiz.pickCount > 0 && quiz.pickCount < qs.length ? shuffle(qs).slice(0, quiz.pickCount) : qs; // bốc ngẫu nhiên N câu
-      const lay = practice ? 'practice' : (root.querySelector('input[name=lay]:checked')?.value || 'step');
-      if (!practice) store.set('quiz_layout', lay);
+      const lay = practice ? 'practice' : (store.get('quiz_layout') === 'scroll' ? 'scroll' : 'step'); // đổi Từng câu ⇄ Cả trang ngay trong lúc làm bài
       const cls = userClasses(state.profile), now = Date.now();
       const ref = await F.addDoc(F.collection(db, 'attempts'), {
         uid: state.user.uid, userName: state.profile.displayName || 'Học viên', className: cls.join(', '), classes: cls,
@@ -169,9 +166,9 @@ export function renderProfile(root) {
   const zi = +(store.get('quiz_zoom') ?? 1), zsel = zi >= 3 ? 'big' : zi <= 0 ? 'small' : 'mid';
   const sw = (id, t, d, on) => `<label class="sw-row"><div><b>${t}</b><span class="muted">${d}</span></div><span class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></span></label>`;
   root.innerHTML = `<h1 class="ptitle">Cài đặt</h1>
-    <div class="card pad profile"><div class="pf-h">${avatar(p.displayName, 64)}<div><h2>${esc(p.displayName || 'Khách')}</h2>
+    <div class="card pad profile"><div class="pf-h"><div class="pf-av">${avatar(p.displayName, 72, p.photo)}</div><div><h2>${esc(p.displayName || 'Khách')}</h2>
       <div class="muted">${guest ? 'Đang dùng chế độ khách' : esc(displayLogin(p))}</div><div style="margin-top:6px">${classChips(p)}</div></div></div>
-      ${guest ? '' : `<label class="field" style="margin-top:16px"><span>Tên hiển thị</span><div class="row" style="flex-wrap:nowrap"><input class="input" id="dn" maxlength="40" value="${esc(p.displayName || '')}"><button class="btn primary" id="saveName">Lưu</button></div></label>`}</div>
+      ${guest ? '' : `<div class="row" style="margin-top:14px"><button class="btn" id="photo">${ic('upload', 16)} Đổi ảnh đại diện</button>${p.photo ? `<button class="btn ghost" id="nophoto">Xóa ảnh</button>` : ''}</div><label class="field" style="margin-top:16px"><span>Tên hiển thị</span><div class="row" style="flex-wrap:nowrap"><input class="input" id="dn" maxlength="40" value="${esc(p.displayName || '')}"><button class="btn primary" id="saveName">Lưu</button></div></label>`}</div>
     <div class="card pad" style="margin-top:14px"><h3>Tùy chọn</h3>
       ${sw('dark', 'Giao diện tối', 'Dịu mắt khi học buổi tối.', currentTheme() === 'dark')}
       ${sw('snd', 'Âm thanh khi luyện tập', 'Tiếng "tưng" khi đúng, "bụp" khi sai.', isSoundOn())}
@@ -184,6 +181,9 @@ export function renderProfile(root) {
   $('#dark').onchange = (e) => { const t = e.target.checked ? 'dark' : 'light'; store.set('quiz_theme', t); applyTheme(t); };
   $('#snd').onchange = (e) => { setSound(e.target.checked); if (e.target.checked) beep('ok'); };
   root.querySelectorAll('input[name=zs]').forEach((r) => (r.onchange = () => { store.set('quiz_zoom', { small: 0, mid: 1, big: 3 }[r.value]); toast('Đã đổi cỡ chữ.', 'success'); }));
+  const setPhoto = async (photo) => { try { await F.updateDoc(F.doc(db, 'users', state.user.uid), { photo: photo ?? F.deleteField() }); if (photo) state.profile.photo = photo; else delete state.profile.photo; toast(photo ? 'Đã đổi ảnh đại diện.' : 'Đã xóa ảnh đại diện.', 'success'); go('/me'); } catch (err) { toast(authError(err), 'error'); } };
+  $('#photo')?.addEventListener('click', async () => { const ph = await pickPhoto(); if (ph) setPhoto(ph); });
+  $('#nophoto')?.addEventListener('click', () => setPhoto(null));
   $('#saveName')?.addEventListener('click', async (e) => {
     const v = $('#dn').value.trim(); if (!v) return toast('Tên không được để trống.', 'error');
     e.currentTarget.disabled = true;

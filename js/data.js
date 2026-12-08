@@ -35,12 +35,12 @@ export async function getContentFull(id) {
   if (n) (await Promise.all(Array.from({ length: n }, (_, k) => F.getDoc(F.doc(db, 'quizContent', `${id}__img${k + 1}`))))).forEach((sn) => { if (sn.exists()) Object.assign(imgs, sn.data().map || {}); });
   return { questions: d.questions || [], imgs };
 }
-export async function saveImages(id, imgs) {
+export async function saveImages(id, imgs, onProgress) {
   const chunks = []; let cur = {}, size = 0;
   for (const [k, v] of Object.entries(imgs || {})) { if (size + v.length > 700000 && size > 0) { chunks.push(cur); cur = {}; size = 0; } cur[k] = v; size += v.length + k.length + 8; }
   if (Object.keys(cur).length) chunks.push(cur);
   const old = (await F.getDoc(F.doc(db, 'quizContent', id))).data()?.imgChunks || 0;
-  for (let i = 0; i < chunks.length; i++) await F.setDoc(F.doc(db, 'quizContent', `${id}__img${i + 1}`), { map: chunks[i] });
+  for (let i = 0; i < chunks.length; i++) { await F.setDoc(F.doc(db, 'quizContent', `${id}__img${i + 1}`), { map: chunks[i] }); onProgress?.(i + 1, chunks.length); }
   for (let i = chunks.length; i < old; i++) await F.deleteDoc(F.doc(db, 'quizContent', `${id}__img${i + 1}`));
   await F.setDoc(F.doc(db, 'quizContent', id), { imgChunks: chunks.length }, { merge: true });
 }

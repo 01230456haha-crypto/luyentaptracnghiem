@@ -1,5 +1,5 @@
 // Đọc file câu hỏi: Excel / CSV / JSON / Word (.docx) / văn bản.
-import { rowsToQuestions, parseQuestionText, htmlToQuestionText, pdfItemsToLines, questionsToRows, questionsToPrintHtml, sampleQuestions, imageIds, KEYS, HEADERS } from './lib.js';
+import { rowsToQuestions, parseQuestionText, htmlToQuestionText, pdfItemsToLines, questionsToRows, questionsToPrintHtml, sampleQuestions, imageIds, plainText, KEYS, HEADERS } from './lib.js';
 import { readFile, downloadBlob, exportXlsx, safeName, toast } from './ui.js';
 import { buildQuestionsDocx, buildTemplateDocx, WORD_MIME } from './docx.js';
 import { docxToDoc } from './docxread.js';
@@ -77,15 +77,48 @@ export async function parseFile(file) {
   if (['txt', 'md'].includes(ext)) return parseQuestionText(await readFile(file, 'text'));
   throw new Error('Chưa hỗ trợ định dạng .' + ext + ' (dùng .xlsx, .csv, .json, .docx, .pdf hoặc .txt).');
 }
-export const exportQuestionsXlsx = (title, qs) => exportXlsx([{ name: 'Câu hỏi', rows: questionsToRows(qs), header: HEADERS }], safeName(title) + '.xlsx');
-export const exportQuestionsWord = (title, qs) => downloadBlob(new Blob([buildQuestionsDocx(title, qs)], { type: WORD_MIME }), safeName(title) + '.docx');
+/** Excel: công thức → chữ dễ đọc (x², √, a/b…), hình → "[hình]" (Excel không chứa được ảnh trong ô). */
+export const exportQuestionsXlsx = (title, qs) => exportXlsx([{ name: 'Câu hỏi', rows: questionsToRows(qs).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' ? plainText(v) : v]))), header: HEADERS }], safeName(title) + '.xlsx');
+/** Bảng đáp án gọn: Câu | Số câu gốc | Đáp án đúng | Nội dung đáp án | Câu hỏi (tóm tắt). */
+export const exportAnswersXlsx = (title, qs) => exportXlsx([{ name: 'Đáp án', rows: qs.map((q, i) => ({ 'Câu': i + 1, 'Số câu gốc': q.srcNo || '', 'Đáp án đúng': q.ans || '(chưa có)', 'Nội dung đáp án': plainText(q[q.ans] || '').replace(/\s+/g, ' ').slice(0, 160), 'Câu hỏi (tóm tắt)': plainText(q.q).replace(/\s+/g, ' ').slice(0, 90) })) }], 'dap-an-' + safeName(title) + '.xlsx');
+/** Ảnh trong đề → dữ liệu nhúng vào Word (đổi WebP/khác sang PNG vì Word cũ không đọc được WebP). */
+async function prepareDocxImages(qs, imgs) {
+  const used = new Set(qs.flatMap((q) => [q.q, q.exp, ...KEYS.map((k) => q[k])].flatMap(imageIds))), out = {};
+  for (const id of used) {
+    const uri = imgs && imgs[id]; if (!uri) continue;
+    try {
+      const mime = uri.slice(5, uri.indexOf(';')), bin = atob(uri.slice(uri.indexOf(',') + 1));
+      let data = Uint8Array.from(bin, (c) => c.charCodeAt(0)), ext = mime === 'image/jpeg' ? 'jpeg' : mime === 'image/gif' ? 'gif' : 'png';
+      const bm = await createImageBitmap(new Blob([data], { type: mime }));
+      if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/gif') { // webp, svg, bmp → PNG
+        const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bm, 0, 0);
+        data = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer()); ext = 'png';
+      }
+      out[id] = { ext, data, w: bm.width, h: bm.height };
+    } catch (e) { /* ảnh lỗi: bỏ, ghi [hình] */ }
+  }
+  return out;
+}
+/** Word (.docx): ảnh được nhúng thật, công thức thành Equation của Word (mathText=true: công thức viết bằng chữ thường). */
+export async function exportQuestionsWord(title, qs, imgs, mathText = false) {
+  const images = await prepareDocxImages(qs, imgs);
+  downloadBlob(new Blob([buildQuestionsDocx(title, qs, { images, mathText })], { type: WORD_MIME }), safeName(title) + '.docx');
+}
 export const downloadTemplate = () => exportXlsx([{ name: 'Câu hỏi', rows: questionsToRows(sampleQuestions()), header: HEADERS }], 'mau-de-thi.xlsx');
 export const downloadWordTemplate = () => downloadBlob(new Blob([buildTemplateDocx()], { type: WORD_MIME }), 'mau-de-thi.docx');
 /** Xuất PDF: mở hộp thoại in của trình duyệt (chọn "Lưu dưới dạng PDF"). */
 export function exportQuestionsPdf(title, qs, withAnswers = true, imgs) {
   const ifr = document.createElement('iframe');
   ifr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-  ifr.srcdoc = questionsToPrintHtml(title + (withAnswers ? '' : ' (đề thi)'), qs, { withAnswers, imgs });
-  ifr.onload = () => { try { ifr.contentWindow.focus(); ifr.contentWindow.print(); } catch (e) { toast('Trình duyệt không mở được hộp thoại in.', 'error'); } setTimeout(() => ifr.remove(), 60000); };
-  document.body.appendChild(ifr);
+  const heading = title + (withAnswers ? '' : ' (đề thi)');
+  let mode = window.katex ? 'katex' : 'text', done = false;
+  const build = () => { ifr.srcdoc = questionsToPrintHtml(heading, qs, { withAnswers, imgs, math: mode }); };
+  ifr.onload = () => {
+    const w = ifr.contentWindow;
+    if (mode === 'katex' && !w.renderMathInElement) { mode = 'text'; build(); return; } // không tải được KaTeX → công thức viết bằng chữ
+    if (done) return; done = true;
+    try { if (mode === 'katex') w.renderMathInElement(ifr.contentDocument.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }], throwOnError: false }); } catch (e) { /* bỏ qua */ }
+    setTimeout(() => { try { w.focus(); w.print(); } catch (e) { toast('Trình duyệt không mở được hộp thoại in.', 'error'); } setTimeout(() => ifr.remove(), 60000); }, 700);
+  };
+  build(); document.body.appendChild(ifr);
 }

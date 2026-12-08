@@ -466,16 +466,59 @@ export function attemptsToRows(list) {
 }
 
 /** Trang HTML để in/lưu PDF. withAnswers=true: đánh dấu đáp án đúng (gạch chân) + lời giải. */
-export function questionsToPrintHtml(title, qs, { withAnswers = true, imgs } = {}) {
-  const body = qs.map((q, i) => `<div class="q"><p class="qt"><b>Câu ${i + 1}.</b> ${richText(q.q, imgs)}</p>${KEYS.filter((k) => q[k]).map((k) => `<p class="o"><b${withAnswers && k === q.ans ? ' class="ok"' : ''}>${k}.</b> ${richText(q[k], imgs)}</p>`).join('')}${withAnswers ? `<p class="a">Đáp án: <b>${q.ans}</b></p>${q.exp ? `<p class="e"><i>Lời giải:</i> ${richText(q.exp, imgs)}</p>` : ''}` : ''}</div>`).join('');
+export function questionsToPrintHtml(title, qs, { withAnswers = true, imgs, math = 'text' } = {}) {
+  const T = (x) => (math === 'text' ? mathToText(x) : x);
+  const body = qs.map((q, i) => `<div class="q"><p class="qt"><b>Câu ${i + 1}.</b> ${richText(T(q.q), imgs)}</p>${KEYS.filter((k) => q[k]).map((k) => `<p class="o"><b${withAnswers && k === q.ans ? ' class="ok"' : ''}>${k}.</b> ${richText(T(q[k]), imgs)}</p>`).join('')}${withAnswers ? `<p class="a">Đáp án: <b>${q.ans}</b></p>${q.exp ? `<p class="e"><i>Lời giải:</i> ${richText(T(q.exp), imgs)}</p>` : ''}` : ''}</div>`).join('');
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
 @page{size:A4;margin:16mm}body{font:12pt/1.5 "Times New Roman",serif;color:#000;margin:0}h1{text-align:center;font-size:16pt;margin:0 0 12pt}
 .q{break-inside:avoid;margin:0 0 12pt}.q p{margin:2pt 0;white-space:pre-wrap}.o{padding-left:18pt}.ok{text-decoration:underline}.a{color:#075}.e{font-size:11pt}
 pre.code{font:10pt/1.35 Consolas,"DejaVu Sans Mono",monospace;background:#f3f3f3;border:1px solid #ccc;padding:6pt;margin:4pt 0;white-space:pre;break-inside:avoid}code{font-family:Consolas,"DejaVu Sans Mono",monospace}
-.qimg{max-width:100%;max-height:70mm}</style></head><body><h1>${esc(title)}</h1>${body}</body></html>`;
+.qimg{max-width:100%;max-height:70mm}</style>${math === 'katex' ? '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>' : ''}</head><body><h1>${esc(title)}</h1>${body}</body></html>`;
 }
 
 /** Khóa để phát hiện câu trùng: nội dung đề + các đáp án (bỏ khác biệt hoa/thường, khoảng trắng). */
 export const dupKey = (q) => [q.q, q.A, q.B, q.C, q.D].map((x) => stripImages(x || '').toLowerCase().replace(/\s+/g, ' ').trim()).join('|');
 /** Bỏ dấu tiếng Việt + chữ thường, để tìm kiếm không cần gõ đúng dấu. */
 export const foldText = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+
+// ---------- Công thức → chữ dễ đọc (dùng khi xuất Excel hoặc khi không có KaTeX) ----------
+const SUPM = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
+const SUBM = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎', a: 'ₐ', e: 'ₑ', o: 'ₒ', x: 'ₓ', i: 'ᵢ', j: 'ⱼ', n: 'ₙ' };
+const scr = (map, mark) => (x) => { x = String(x).trim(); return x && [...x].every((c) => map[c]) ? [...x].map((c) => map[c]).join('') : x.length > 1 ? `${mark}(${x})` : mark + x; };
+const paren = (x) => (/^[\w.]+$/.test(String(x).trim()) ? String(x).trim() : `(${String(x).trim()})`);
+export const TEXSYM = { le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', times: '×', div: '÷', cdot: '·', pm: '±', mp: '∓', approx: '≈', infty: '∞', ldots: '…', cdots: '⋯', to: '→', leftarrow: '←', Rightarrow: '⇒', Leftrightarrow: '⇔', in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', cup: '∪', cap: '∩', emptyset: '∅', forall: '∀', exists: '∃', surd: '√', sum: '∑', prod: '∏', int: '∫', pi: 'π', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', Delta: 'Δ', theta: 'θ', lambda: 'λ', mu: 'μ', sigma: 'σ', varphi: 'φ', omega: 'ω', Omega: 'Ω', circ: '°' };
+export function latexToText(src) {
+  let t = String(src ?? '');
+  for (let k = 0; k < 14; k++) {
+    const before = t;
+    t = t.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, (m, a, b) => `${paren(a)}/${paren(b)}`)
+      .replace(/\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}/g, (m, n, x) => `${scr(SUPM, '^')(n)}√${paren(x)}`)
+      .replace(/\\sqrt\s*\{([^{}]*)\}/g, (m, x) => `√${paren(x)}`)
+      .replace(/\\(?:mathrm|text|mathbf|operatorname)\s*\{([^{}]*)\}/g, '$1')
+      .replace(/\\left\s*\\?([(\[{|.])/g, (m, c) => (c === '.' ? '' : c)).replace(/\\right\s*\\?([)\]}|.])/g, (m, c) => (c === '.' ? '' : c))
+      .replace(/\{([^{}]*)\}\s*\^\s*\{([^{}]*)\}/g, (m, a, b) => a + scr(SUPM, '^')(b)).replace(/\{([^{}]*)\}\s*_\s*\{([^{}]*)\}/g, (m, a, b) => a + scr(SUBM, '_')(b))
+      .replace(/\^\s*\{([^{}]*)\}/g, (m, b) => scr(SUPM, '^')(b)).replace(/_\s*\{([^{}]*)\}/g, (m, b) => scr(SUBM, '_')(b))
+      .replace(/\^\s*([A-Za-z0-9])/g, (m, b) => scr(SUPM, '^')(b)).replace(/_\s*([A-Za-z0-9])/g, (m, b) => scr(SUBM, '_')(b));
+    if (t === before) break;
+  }
+  return t.replace(/\\([A-Za-z]+)\s*/g, (m, n) => (TEXSYM[n] !== undefined ? TEXSYM[n] : n)).replace(/\\\\/g, ' ').replace(/\\([{}%&#$_])/g, '$1').replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+}
+/** Thay mọi công thức $...$ bằng chữ dễ đọc. */
+export const mathToText = (t) => String(t ?? '').replace(/\$\$([^$]+)\$\$|\$([^$\n]+)\$/g, (m, a, b) => latexToText(a ?? b));
+/** Chữ thuần để đưa vào Excel/Word đơn giản: công thức → chữ, hình → [hình]. */
+export const plainText = (t) => stripImages(mathToText(t));
+
+/** Nhập đáp án nhanh. Hiểu: "CDBAAB…" (theo thứ tự câu), "C D B A", "1.A 2.B 3.C" / "151: C" (theo số câu), mỗi dòng một đáp án.
+ *  Trả { map: {chỉ số câu → chữ cái}, mode: 'num'|'seq', total } — chưa kiểm tra đáp án có tồn tại hay không. */
+export function parseAnswerString(text, qs) {
+  const t = String(text ?? '').replace(/đáp án|dap an|answer/gi, ' ');
+  const pairs = [...t.matchAll(/(?:câu\s*)?(\d{1,4})\s*[.\-:)=\t ]+\s*([A-Da-d])(?![A-Za-z\u00C0-\u1EF9])/gi)];
+  const map = {};
+  if (pairs.length >= 2 || (pairs.length === 1 && /\d/.test(t))) {
+    pairs.forEach((m) => { const n = +m[1]; let i = qs.findIndex((q) => q.srcNo === n); if (i < 0) i = n - 1; if (i >= 0 && i < qs.length) map[i] = m[2].toUpperCase(); });
+    return { map, mode: 'num', total: pairs.length };
+  }
+  const letters = [...t.matchAll(/[A-Da-d]/g)].map((m) => m[0].toUpperCase());
+  letters.forEach((c, i) => { if (i < qs.length) map[i] = c; });
+  return { map, mode: 'seq', total: letters.length };
+}

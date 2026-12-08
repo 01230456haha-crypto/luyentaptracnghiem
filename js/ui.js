@@ -30,7 +30,8 @@ export function initTheme() {
 export const themeBtn = () => `<button class="btn icon ghost" data-theme-toggle title="Chuyển sáng / tối" aria-label="Chuyển sáng / tối">${ic(currentTheme() === 'dark' ? 'sun' : 'moon')}</button>`;
 
 // ---------- Thành phần nhỏ ----------
-export const avatar = (name, size = 36) => {
+export const avatar = (name, size = 36, photo = '') => {
+  if (photo) return `<img class="avatar photo" alt="" src="${photo}" style="width:${size}px;height:${size}px">`;
   const n = String(name || '?').trim();
   const initials = n.split(/\s+/).filter((w) => /^\p{L}/u.test(w)).slice(-2).map((w) => [...w][0]).join('').toUpperCase() || '?';
   return `<span class="avatar" style="--h:${hueOf(n)};width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px">${esc(initials)}</span>`;
@@ -162,3 +163,35 @@ export function exportXlsx(sheets, filename) {
   XLSX.writeFile(wb, filename);
 }
 export const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+/** Chọn ảnh từ máy → cắt vuông ở giữa → 160×160 JPEG (data URI ~8KB). Trả null nếu hủy. */
+export function pickPhoto() {
+  return new Promise((resolve) => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+    i.onchange = async () => {
+      const f = i.files[0]; if (!f) return resolve(null);
+      try {
+        const bm = await createImageBitmap(f), s = Math.min(bm.width, bm.height), c = document.createElement('canvas'); c.width = c.height = 160;
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 160, 160); x.drawImage(bm, (bm.width - s) / 2, (bm.height - s) / 2, s, s, 0, 0, 160, 160);
+        resolve(c.toDataURL('image/jpeg', 0.85));
+      } catch (e) { toast('Không đọc được ảnh này. Hãy chọn file JPG/PNG.', 'error'); resolve(null); }
+    };
+    i.oncancel = () => resolve(null); i.click();
+  });
+}
+
+/** Thanh tiến trình % ở cuối màn hình khi lưu/nhập/xóa hàng loạt. fn(set): set(phầnTrăm 0–100 | null, lời nhắn). */
+export async function withProgress(title, fn) {
+  const el = document.createElement('div'); el.className = 'progress-card'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+  el.innerHTML = `<div class="pc-h"><b>${esc(title)}</b><span class="pc-p">0%</span></div><div class="pc-bar"><i></i></div><div class="pc-m"></div>`;
+  document.body.appendChild(el);
+  const bar = el.querySelector('i'), pct = el.querySelector('.pc-p'), msg = el.querySelector('.pc-m');
+  const set = (p, m) => {
+    if (m !== undefined) msg.textContent = m;
+    if (p == null) { el.classList.add('indet'); pct.textContent = '…'; return; }
+    el.classList.remove('indet'); const v = Math.max(0, Math.min(100, Math.round(p))); bar.style.width = v + '%'; pct.textContent = v + '%';
+  };
+  set(null, 'Đang xử lý…');
+  try { const r = await fn(set); set(100, 'Hoàn tất'); await new Promise((ok) => setTimeout(ok, 500)); return r; }
+  finally { el.remove(); }
+}

@@ -4,7 +4,7 @@ import { go } from './state.js';
 import { esc, toLoginEmail, isUsernameEmail, displayLogin, hueOf, fmtDate, fmtClock, fmtTime, fmtScore, attemptsToRows, byName, KEYS, audienceOf, folderAudience, userClasses, attemptClasses, inheritedFolder, canSeeQuiz, folderChain } from './lib.js';
 import { getAll, getClasses, getQuizzes, getFolders, getContent, deleteAttempts } from './data.js';
 import { ic } from './icons.js';
-import { toast, modal, confirmBox, promptBox, loading, empty, avatar, classChip, classChips, exportXlsx, safeName, readFile, debounce } from './ui.js';
+import { toast, modal, confirmBox, promptBox, loading, empty, avatar, classChip, classChips, exportXlsx, safeName, readFile, debounce, pickPhoto, withProgress } from './ui.js';
 import { tabsHtml, isOnline, dot, answeredCount, audienceChips, folderChips } from './adminui.js';
 
 const STATUS = { active: ['Hoạt động', 'ok'], pending: ['Chờ duyệt', 'warn'], blocked: ['Đã khóa', 'bad'] };
@@ -80,7 +80,7 @@ export async function renderClassDetail(root, p, q) {
 
   if (tab === 'students') {
     box.innerHTML = `<div class="toolbar"><button class="btn primary" id="addExist">${ic('plus', 16)} Thêm học viên có sẵn</button><button class="btn" id="addNew">${ic('user', 16)} Tạo tài khoản mới</button><button class="btn" id="bulk">${ic('upload', 16)} Hàng loạt</button></div>
-      ${members.length ? `<div class="card list-card">${members.map((u) => { const others = userClasses(u).filter((c) => c !== cls.name); return `<div class="row-item"><a class="ri-main" href="#/admin/user/${u.id}">${avatar(u.displayName, 38)}<div class="ri-b"><b>${esc(u.displayName)}</b><span class="muted">${esc(displayLogin(u))}</span>${others.length ? `<div class="chips-inline"><span class="muted s">Cũng học:</span>${others.map(classChip).join('')}</div>` : ''}</div></a>${dot(isOnline(u.lastSeen, 150000))}${statusTag(u.status)}<button class="btn icon ghost" data-rm="${u.id}" title="Gỡ khỏi lớp này">${ic('x', 16)}</button></div>`; }).join('')}</div>` : `<div class="card pad">${empty('users', 'Lớp chưa có học viên', 'Thêm học viên có sẵn hoặc tạo tài khoản mới.')}</div>`}`;
+      ${members.length ? `<div class="card list-card">${members.map((u) => { const others = userClasses(u).filter((c) => c !== cls.name); return `<div class="row-item"><a class="ri-main" href="#/admin/user/${u.id}">${avatar(u.displayName, 38, u.photo)}<div class="ri-b"><b>${esc(u.displayName)}</b><span class="muted">${esc(displayLogin(u))}</span>${others.length ? `<div class="chips-inline"><span class="muted s">Cũng học:</span>${others.map(classChip).join('')}</div>` : ''}</div></a>${dot(isOnline(u.lastSeen, 150000))}${statusTag(u.status)}<button class="btn icon ghost" data-rm="${u.id}" title="Gỡ khỏi lớp này">${ic('x', 16)}</button></div>`; }).join('')}</div>` : `<div class="card pad">${empty('users', 'Lớp chưa có học viên', 'Thêm học viên có sẵn hoặc tạo tài khoản mới.')}</div>`}`;
     box.onclick = async (e) => {
       try {
         const rm = e.target.closest('[data-rm]');
@@ -89,8 +89,8 @@ export async function renderClassDetail(root, p, q) {
           const others = users.filter((u) => u.role === 'user' && !inCls(u)).sort(byDisplay);
           const ids = await modal({
             title: 'Thêm học viên vào ' + cls.name, okText: 'Thêm vào lớp', wide: true,
-            html: `<p class="muted s" style="margin-top:0">Học viên có thể học nhiều lớp: thêm vào đây không làm mất các lớp khác của họ.</p><div class="search">${ic('search', 16)}<input class="input" id="s" placeholder="Tìm học viên…"></div><div class="pick-list tall">${others.map((u) => `<label class="pick-row" data-s="${esc((u.displayName + ' ' + displayLogin(u) + ' ' + userClasses(u).join(' ')).toLowerCase())}"><input type="checkbox" value="${u.id}">${avatar(u.displayName, 28)}<span><b>${esc(u.displayName)}</b><small class="muted"> ${esc(displayLogin(u))}</small></span>${classChips(u)}</label>`).join('') || '<p class="muted">Không còn học viên nào.</p>'}</div>`,
-            onOpen: (m) => { m.querySelector('#s').oninput = (ev) => m.querySelectorAll('[data-s]').forEach((r) => (r.style.display = r.dataset.s.includes(ev.target.value.toLowerCase()) ? '' : 'none')); },
+            html: `<p class="muted s" style="margin-top:0">Học viên có thể học nhiều lớp: thêm vào đây không làm mất các lớp khác của họ.</p><div class="search">${ic('search', 16)}<input class="input" id="s" placeholder="Tìm học viên…"></div><label class="check" style="margin:8px 0"><input type="checkbox" id="allv"> <b>Chọn tất cả</b> học viên đang hiện</label><div class="pick-list tall">${others.map((u) => `<label class="pick-row" data-s="${esc((u.displayName + ' ' + displayLogin(u) + ' ' + userClasses(u).join(' ')).toLowerCase())}"><input type="checkbox" value="${u.id}">${avatar(u.displayName, 28, u.photo)}<span><b>${esc(u.displayName)}</b><small class="muted"> ${esc(displayLogin(u))}</small></span>${classChips(u)}</label>`).join('') || '<p class="muted">Không còn học viên nào.</p>'}</div>`,
+            onOpen: (m) => { m.querySelector('#allv').onchange = (ev) => m.querySelectorAll('[data-s]').forEach((r) => { if (r.style.display !== 'none') r.querySelector('input').checked = ev.target.checked; }); m.querySelector('#s').oninput = (ev) => m.querySelectorAll('[data-s]').forEach((r) => (r.style.display = r.dataset.s.includes(ev.target.value.toLowerCase()) ? '' : 'none')); },
             onOk: (m) => [...m.querySelectorAll('input[type=checkbox]:checked')].map((i) => i.value),
           });
           if (!ids?.length) return;
@@ -200,14 +200,26 @@ export async function renderUsers(root) {
   root.innerHTML = tabsHtml('users') + loading();
   let users = [], classes = [];
   let text = '', cls = '*', status = '';
-  const load = async () => { [users, classes] = await Promise.all([getAll('users'), getClasses()]); draw(); };
+  const picked = new Set(); // học viên được chọn (thao tác hàng loạt)
+  const load = async () => { [users, classes] = await Promise.all([getAll('users'), getClasses()]); for (const id of [...picked]) if (!users.some((u) => u.id === id)) picked.delete(id); draw(); };
   const stu = () => users.filter((u) => u.role !== 'admin');
   const inC = (u, c) => (c === '' ? !userClasses(u).length : userClasses(u).includes(c));
+  const listNow = () => stu().filter((u) => (cls === '*' || inC(u, cls)) && (!status || u.status === status) && (u.displayName + ' ' + displayLogin(u)).toLowerCase().includes(text)).sort(byDisplay);
 
   function table() {
-    const list = stu().filter((u) => (cls === '*' || inC(u, cls)) && (!status || u.status === status) && (u.displayName + ' ' + displayLogin(u)).toLowerCase().includes(text)).sort(byDisplay);
-    return list.length ? `<div class="card"><div class="tablewrap"><table><thead><tr><th>Học viên</th><th>Lớp</th><th>Trạng thái</th><th>Truy cập</th></tr></thead><tbody>${list.map((u) => `<tr class="click" data-u="${u.id}"><td><div class="cell-u">${avatar(u.displayName, 34)}<div><b>${esc(u.displayName)}</b><div class="muted s">${esc(displayLogin(u))}</div></div></div></td><td>${classChips(u) || '<span class="muted">—</span>'}</td><td>${statusTag(u.status)}</td><td>${dot(isOnline(u.lastSeen, 150000))}<span class="s muted">${isOnline(u.lastSeen, 150000) ? 'Trực tuyến' : u.lastSeen ? fmtDate(u.lastSeen) : 'Chưa vào'}</span></td></tr>`).join('')}</tbody></table></div></div>` : `<div class="card pad">${empty('users', 'Không có học viên phù hợp')}</div>`;
+    const list = listNow();
+    return list.length ? `<div class="card"><div class="tablewrap"><table><thead><tr><th class="ck"></th><th>Học viên</th><th>Lớp</th><th>Trạng thái</th><th>Truy cập</th></tr></thead><tbody>${list.map((u) => `<tr class="click ${picked.has(u.id) ? 'picked' : ''}" data-u="${u.id}"><td class="ck"><label class="chk"><input type="checkbox" data-pick="${u.id}" ${picked.has(u.id) ? 'checked' : ''} aria-label="Chọn ${esc(u.displayName)}"></label></td><td><div class="cell-u">${avatar(u.displayName, 34, u.photo)}<div><b>${esc(u.displayName)}</b><div class="muted s">${esc(displayLogin(u))}</div></div></div></td><td>${classChips(u) || '<span class="muted">—</span>'}</td><td>${statusTag(u.status)}</td><td>${dot(isOnline(u.lastSeen, 150000))}<span class="s muted">${isOnline(u.lastSeen, 150000) ? 'Trực tuyến' : u.lastSeen ? fmtDate(u.lastSeen) : 'Chưa vào'}</span></td></tr>`).join('')}</tbody></table></div></div>` : `<div class="card pad">${empty('users', 'Không có học viên phù hợp')}</div>`;
   }
+  function drawBar() {
+    const el = root.querySelector('#ubar'); if (!el) return;
+    const list = listNow(), n = picked.size;
+    if (!list.length && !n) { el.innerHTML = ''; return; }
+    const allIn = list.length && list.every((u) => picked.has(u.id));
+    const inClass = cls !== '*' && cls !== '';
+    el.innerHTML = `<div class="selbar ${n ? '' : 'light'}"><label class="chk"><input type="checkbox" id="pickAll" ${allIn ? 'checked' : ''}><b>${n ? `Đã chọn ${n} học viên` : `Chọn tất cả (${list.length})`}</b></label>
+      ${n ? `<button class="btn sm" data-b="addcls">${ic('book', 15)} Thêm vào lớp…</button>${inClass ? `<button class="btn sm" data-b="rmcls">Gỡ khỏi lớp ${esc(cls)}</button>` : ''}<button class="btn sm" data-b="approve">Duyệt / mở khóa</button><button class="btn sm" data-b="block">Khóa</button><button class="btn danger sm" data-b="del">${ic('trash', 15)} Xóa tài khoản</button><button class="btn sm ghost" data-b="clear">Bỏ chọn</button>` : ''}</div>`;
+  }
+  const redrawTable = () => { root.querySelector('#tbl').innerHTML = table(); drawBar(); };
   function draw() {
     const pending = stu().filter((u) => u.status === 'pending');
     const cnt = (c) => stu().filter((u) => inC(u, c)).length;
@@ -218,9 +230,55 @@ export async function renderUsers(root) {
       ${(() => { const c = cls !== '*' && cls !== '' ? classes.find((x) => x.name === cls) : null; return c ? `<div class="class-bar"><b>Lớp ${esc(c.name)} · ${cnt(c.name)} học viên</b><a class="btn sm" href="#/admin/class/${c.id}">${ic('book', 15)} Mở lớp: học viên, đề đã giao, kết quả</a></div>` : ''; })()}
       <div class="toolbar"><div class="search grow">${ic('search', 16)}<input class="input" id="t" placeholder="Tìm theo tên, tên đăng nhập, email…" value="${esc(text)}"></div>
         <select class="input w-auto" id="st"><option value="">Mọi trạng thái</option>${Object.entries(STATUS).map(([k, [t]]) => `<option value="${k}" ${status === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div id="tbl">${table()}</div>`;
+      <div id="ubar"></div><div id="tbl">${table()}</div>`;
+    drawBar();
+  }
+  /** Xóa hàng loạt tài khoản học viên (hồ sơ + mật khẩu cấp ban đầu + tùy chọn lịch sử làm bài), có thanh tiến trình %. */
+  async function bulkDelete() {
+    const ids = [...picked], names = ids.map((id) => users.find((u) => u.id === id)?.displayName || id);
+    const hist = await modal({
+      title: `Xóa ${ids.length} tài khoản học viên?`, okText: `Xóa ${ids.length} tài khoản`, danger: true,
+      html: `<p style="margin-top:0">Sẽ xóa: <b>${esc(names.slice(0, 6).join(', '))}${names.length > 6 ? ` và ${names.length - 6} người khác` : ''}</b>.</p>
+        <label class="check"><input type="checkbox" id="delHist" checked> Xóa luôn <b>lịch sử làm bài</b> của các học viên này</label>
+        <div class="note warn" style="margin-top:12px">${ic('alert', 16)}<span>Không thể khôi phục. Lưu ý: tài khoản đăng nhập vẫn còn trong Firebase Authentication. Nếu chế độ đăng ký đang <b>Mở</b>, học viên đăng nhập lại sẽ được tạo hồ sơ mới trống. Muốn chặn hẳn: vào <b>Cài đặt → đăng ký = Đóng</b> hoặc xóa người dùng trong Firebase → Authentication.</span></div>`,
+      onOk: (m) => ({ hist: m.querySelector('#delHist').checked }),
+    });
+    if (!hist) return;
+    await withProgress('Đang xóa tài khoản học viên', async (set) => {
+      let byUid = new Map();
+      if (hist.hist) { set(null, 'Đang tải lịch sử làm bài…'); (await getAll('attempts')).forEach((a) => { if (!byUid.has(a.uid)) byUid.set(a.uid, []); byUid.get(a.uid).push(a); }); }
+      for (let k = 0; k < ids.length; k++) {
+        const uid = ids[k];
+        set((k / ids.length) * 100, `Đang xóa ${k + 1}/${ids.length}: ${names[k]}`);
+        if (hist.hist && byUid.get(uid)) await deleteAttempts(byUid.get(uid));
+        await F.deleteDoc(F.doc(db, 'userSecrets', uid)).catch(() => {});
+        await F.deleteDoc(F.doc(db, 'users', uid));
+      }
+    });
+    picked.clear(); toast(`Đã xóa ${ids.length} tài khoản.`, 'success'); await load();
+  }
+  async function bulkAction(b) {
+    const ids = [...picked];
+    if (b === 'clear') { picked.clear(); redrawTable(); return; }
+    if (b === 'del') return bulkDelete();
+    if (b === 'addcls') {
+      const cs = await modal({ title: `Thêm ${ids.length} học viên vào lớp`, okText: 'Thêm vào lớp', html: `<p class="muted" style="margin-top:0">Chọn các lớp. Học viên vẫn giữ các lớp đang học.</p>${classPickHtml(classes, [])}`, onOpen: (m) => bindClassPick(m), onOk: (m) => readClassPick(m) });
+      if (!cs || !cs.length) return;
+      await withProgress('Đang thêm vào lớp', async (set) => { for (let k = 0; k < ids.length; k++) { set((k / ids.length) * 100, `${k + 1}/${ids.length}`); const u = users.find((x) => x.id === ids[k]); await setClasses(u.id, [...new Set([...userClasses(u), ...cs])]); } });
+      toast('Đã thêm vào lớp.', 'success');
+    } else if (b === 'rmcls') {
+      if (!(await confirmBox(`Gỡ ${ids.length} học viên khỏi lớp ${cls}? (tài khoản không bị xóa)`, 'Gỡ khỏi lớp'))) return;
+      await withProgress('Đang gỡ khỏi lớp', async (set) => { for (let k = 0; k < ids.length; k++) { set((k / ids.length) * 100, `${k + 1}/${ids.length}`); const u = users.find((x) => x.id === ids[k]); await setClasses(u.id, userClasses(u).filter((c) => c !== cls)); } });
+      toast('Đã gỡ khỏi lớp.', 'success');
+    } else if (b === 'approve' || b === 'block') {
+      await withProgress(b === 'block' ? 'Đang khóa tài khoản' : 'Đang duyệt tài khoản', async (set) => { for (let k = 0; k < ids.length; k++) { set((k / ids.length) * 100, `${k + 1}/${ids.length}`); await F.updateDoc(F.doc(db, 'users', ids[k]), { status: b === 'block' ? 'blocked' : 'active' }); } });
+      toast('Đã cập nhật trạng thái.', 'success');
+    }
+    await load();
   }
   root.onclick = async (e) => {
+    if (e.target.closest('.ck')) return; // ô chọn: không mở trang chi tiết
+    const bb = e.target.closest('[data-b]'); if (bb) { try { await bulkAction(bb.dataset.b); } catch (err) { toast(err.message, 'error'); } return; }
     const r = e.target.closest('[data-u]'); if (r) return go('/admin/user/' + r.dataset.u);
     const c = e.target.closest('[data-c]'); if (c) { cls = c.dataset.c; draw(); return; }
     try {
@@ -231,8 +289,12 @@ export async function renderUsers(root) {
       else if (e.target.closest('#newClass')) { if (await createClassPrompt(classes)) load(); }
     } catch (err) { toast(err.message, 'error'); }
   };
-  root.oninput = debounce((e) => { if (e.target.id === 't') { text = e.target.value.toLowerCase(); root.querySelector('#tbl').innerHTML = table(); } }, 150);
-  root.onchange = (e) => { if (e.target.id === 'st') { status = e.target.value; root.querySelector('#tbl').innerHTML = table(); } };
+  root.oninput = debounce((e) => { if (e.target.id === 't') { text = e.target.value.toLowerCase(); redrawTable(); } }, 150);
+  root.onchange = (e) => {
+    if (e.target.id === 'st') { status = e.target.value; redrawTable(); }
+    else if (e.target.id === 'pickAll') { const list = listNow(); if (e.target.checked) list.forEach((u) => picked.add(u.id)); else list.forEach((u) => picked.delete(u.id)); redrawTable(); }
+    else if (e.target.dataset?.pick) { e.target.checked ? picked.add(e.target.dataset.pick) : picked.delete(e.target.dataset.pick); e.target.closest('tr')?.classList.toggle('picked', e.target.checked); drawBar(); }
+  };
   await load();
   return () => { root.onclick = root.oninput = root.onchange = null; };
 }
@@ -250,7 +312,7 @@ export async function renderUserDetail(root, p) {
   function drawHead() {
     if (!u) { head.innerHTML = `<div class="card pad">${empty('alert', 'Không tìm thấy học viên')}</div>`; return; }
     const on = isOnline(u.lastSeen, 150000), cur = attempts.find((a) => a.status === 'in_progress' && (!a.deadline || a.deadline > Date.now()));
-    head.innerHTML = `<div class="card pad ud-head"><div class="ud-t">${avatar(u.displayName, 60)}<div class="grow"><h1>${esc(u.displayName)}</h1><div class="muted">${esc(displayLogin(u))}</div>
+    head.innerHTML = `<div class="card pad ud-head"><div class="ud-t">${avatar(u.displayName, 60, u.photo)}<div class="grow"><h1>${esc(u.displayName)}</h1><div class="muted">${esc(displayLogin(u))}</div><div class="row" style="margin-top:6px"><button class="btn sm" data-a="photo">${ic('upload', 14)} Đổi ảnh đại diện</button>${u.photo ? '<button class="btn sm ghost" data-a="nophoto">Xóa ảnh</button>' : ''}</div>
       <div class="chips-inline" style="margin-top:6px">${classChips(u)}${statusTag(u.status)}<span class="tag">${dot(on)}${on ? 'Trực tuyến' : u.lastSeen ? 'Ngoại tuyến · ' + fmtDate(u.lastSeen) : 'Chưa từng vào'}</span></div></div></div>
       ${cur ? `<div class="note info" style="margin-top:12px">${ic('activity', 16)}<span>Đang làm <b>${esc(cur.quizTitle)}</b> từ ${fmtClock(cur.startedAt)} · đã làm ${answeredCount(cur)}/${cur.total} câu${cur.deadline ? ' · còn ' + fmtTime((cur.deadline - Date.now()) / 1000) : ''}</span></div>` : ''}
       <div class="row" style="margin-top:14px">
@@ -318,6 +380,8 @@ export async function renderUserDetail(root, p) {
       else if (a === 'xl') exportXlsx([{ name: 'Lịch sử', rows: attemptsToRows(attempts) }], 'lich-su-' + safeName(u.displayName) + '.xlsx');
       else if (a === 'delPick') { if (await confirmBox(`Xóa ${picked.size} lượt làm bài đã chọn?`, 'Xóa', true)) { await deleteAttempts([...picked].map((id) => ({ id }))); picked.clear(); toast('Đã xóa.', 'success'); } }
       else if (a === 'delAll') { if (await confirmBox('Xóa TOÀN BỘ lịch sử làm bài của học viên này?', 'Xóa hết', true)) { await deleteAttempts(attempts); picked.clear(); toast('Đã xóa lịch sử.', 'success'); } }
+      else if (a === 'photo') { const ph = await pickPhoto(); if (ph) { await F.updateDoc(ref, { photo: ph }); toast('Đã đổi ảnh đại diện.', 'success'); } }
+      else if (a === 'nophoto') { await F.updateDoc(ref, { photo: F.deleteField() }); toast('Đã xóa ảnh đại diện.', 'success'); }
       else if (a === 'wipe') {
         if (!(await confirmBox(`Xóa hồ sơ "${u.displayName}" cùng toàn bộ lịch sử? Không thể khôi phục.`, 'Xóa hồ sơ', true))) return;
         await deleteAttempts(attempts); await F.deleteDoc(F.doc(db, 'userSecrets', uid)).catch(() => {}); await F.deleteDoc(ref);

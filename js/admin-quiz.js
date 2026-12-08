@@ -1,12 +1,12 @@
 // Trình soạn đề (2 tab): Câu hỏi · Giao bài & cài đặt
 import { db, F } from './fb.js';
 import { go } from './state.js';
-import { esc, KEYS, finalize, mergeQuestions, newQuestionId, toLocalInput, fromLocalInput, audienceOf, isOn, richText, isValidQuestion, questionProblem, dupKey, foldText, stripImages } from './lib.js';
+import { esc, KEYS, finalize, mergeQuestions, newQuestionId, toLocalInput, fromLocalInput, audienceOf, isOn, richText, isValidQuestion, questionProblem, dupKey, foldText, stripImages, parseAnswerString } from './lib.js';
 import { getQuiz, getContentFull, saveContent, saveImages, deleteQuizContent, getClasses, getAll, pathOf, getFolders } from './data.js';
-import { parseFile, parseMany, imageFileToDataUri, exportQuestionsXlsx, exportQuestionsWord, exportQuestionsPdf, downloadTemplate, downloadWordTemplate } from './importer.js';
+import { parseFile, parseMany, imageFileToDataUri, exportAnswersXlsx, exportQuestionsXlsx, exportQuestionsWord, exportQuestionsPdf, downloadTemplate, downloadWordTemplate } from './importer.js';
 import { mountResults } from './admin-results.js';
 import { ic } from './icons.js';
-import { toast, modal, confirmBox, promptBox, loading, empty, renderMath } from './ui.js';
+import { toast, modal, confirmBox, promptBox, loading, empty, renderMath, withProgress } from './ui.js';
 import { mountAssignPicker, applyAssign, audienceChips, copyQuizLink } from './adminui.js';
 
 const TABS = [['results', 'Kết quả', 'chart'], ['questions', 'Câu hỏi', 'list'], ['settings', 'Giao bài & cài đặt', 'send']];
@@ -48,6 +48,11 @@ async function tabQuestions({ id, quiz, box }) {
   const full = await getContentFull(id);
   let qs = full.questions, imgs = full.imgs, shown = 50, editing = null, isNew = false, search = '', filter = 'all', pending = {}, fileTarget = '';
   const persist = async () => { await saveContent(id, qs); };
+  /** Lưu có thanh tiến trình %: ảnh (0–80%) rồi câu hỏi (80–100%). */
+  const saveWithProgress = (label, { images = false } = {}) => withProgress(label, async (set) => {
+    if (images) { set(3, 'Đang chuẩn bị hình ảnh…'); await saveImages(id, imgs, (d, n) => set(3 + (77 * d) / n, `Đang lưu hình ảnh ${d}/${n}…`)); }
+    set(images ? 82 : 20, `Đang lưu ${qs.length} câu hỏi…`); await saveContent(id, qs); set(100, 'Đã lưu xong');
+  });
   const allImgs = () => ({ ...imgs, ...pending });
   const textOf = (x) => [x.q, x.A, x.B, x.C, x.D, x.exp].map((v) => stripImages(v || '')).join(' ');
   const hasImg = (x) => /!\[[^\]]*\]\(img:/.test([x.q, x.A, x.B, x.C, x.D, x.exp].join(' '));
@@ -123,6 +128,7 @@ async function tabQuestions({ id, quiz, box }) {
         <button class="btn primary" data-act="add">${ic('plus', 16)} Thêm câu</button>
         <button class="btn" data-act="import">${ic('upload', 16)} Nhập từ file / dán văn bản</button>
         <button class="btn" data-act="sort" ${qs.length > 1 ? '' : 'disabled'}>${ic('list', 16)} Sắp xếp & đánh số</button>
+        <button class="btn ${qs.some((x) => !x.ans) ? 'cta' : ''}" data-act="fastans" ${qs.length ? '' : 'disabled'}>${ic('check', 16)} Nhập đáp án nhanh</button>
         <button class="btn" data-act="export" ${qs.length ? '' : 'disabled'}>${ic('download', 16)} Tải file về</button></div>
       ${qs.length ? `<div class="toolbar"><div class="search grow">${ic('search', 16)}<input class="input" id="qsearch" placeholder="Tìm trong câu hỏi, đáp án, lời giải (không cần gõ dấu)…" value="${esc(search)}"></div>
         <select class="input w-auto" id="qfilter">${FILTERS.map(([k, t]) => `<option value="${k}" ${filter === k ? 'selected' : ''}>${t}${k === 'bad' && nBad ? ` (${nBad})` : ''}</option>`).join('')}</select></div>` : `<div class="card pad">${empty('file', 'Đề chưa có câu hỏi nào', 'Bấm "Thêm câu" để soạn trực tiếp hoặc "Nhập từ file" để tải lên Excel/Word/PDF.')}</div>`}
@@ -131,12 +137,12 @@ async function tabQuestions({ id, quiz, box }) {
   }
   const rowId = (e) => e.target.closest('.qrow')?.dataset.id;
   /** Lưu ảnh nếu có thay đổi: chỉ giữ ảnh còn được dùng. */
-  async function syncImages(extraUsed = true) {
+  async function syncImages(extraUsed = true, quiet = false) {
     const used = new Set(qs.flatMap((x) => [x.q, x.A, x.B, x.C, x.D, x.exp].flatMap((t) => [...String(t || '').matchAll(/\(img:([\w-]+)\)/g)].map((m) => m[1]))));
     const next = {}; for (const [k, v] of Object.entries({ ...imgs, ...(extraUsed ? pending : {}) })) if (used.has(k)) next[k] = v;
     const changed = Object.keys(next).length !== Object.keys(imgs).length || Object.keys(next).some((k) => !(k in imgs));
     imgs = next; pending = {};
-    if (changed) await saveImages(id, imgs);
+    return changed;
   }
   const moveTo = (i, j) => { const [x] = qs.splice(i, 1); qs.splice(j, 0, x); };
 
@@ -163,11 +169,11 @@ async function tabQuestions({ id, quiz, box }) {
         const r = finalize([{ id: qid, q: g('#e-q'), A: g('#e-A'), B: g('#e-B'), C: g('#e-C'), D: g('#e-D'), ans: box.querySelector('input[name=e-ans]:checked')?.value, exp: g('#e-exp'), num: qs[i].srcNo }]);
         if (!r.questions.length) return toast(r.errors[0] || 'Câu hỏi chưa hợp lệ.', 'error');
         qs[i] = { ...r.questions[0], id: qid }; editing = null; isNew = false;
-        await syncImages(); await persist(); draw();
+        const imgChanged = await syncImages(); await saveWithProgress('Đang lưu câu hỏi', { images: imgChanged }); draw();
         const pr = questionProblem(qs[i]); if (pr) toast(`Đã lưu, nhưng câu này chưa hoàn chỉnh (${pr}) nên học viên chưa làm được.`, 'info', 6000); else toast('Đã lưu câu hỏi.', 'success');
       } else if (act === 'del') {
         if (!(await confirmBox(`Xóa câu ${i + 1}?`, 'Xóa', true))) return;
-        qs.splice(i, 1); await syncImages(false); await persist(); draw();
+        qs.splice(i, 1); const ch = await syncImages(false); await saveWithProgress('Đang xóa câu hỏi', { images: ch }); draw();
       } else if (act === 'up' || act === 'down') {
         const j = act === 'up' ? i - 1 : i + 1; if (j < 0 || j >= qs.length) return;
         moveTo(i, j); await persist(); drawList();
@@ -193,7 +199,30 @@ async function tabQuestions({ id, quiz, box }) {
         else if (v === 'shuffle') for (let k = qs.length - 1; k > 0; k--) { const r = Math.floor(Math.random() * (k + 1)); [qs[k], qs[r]] = [qs[r], qs[k]]; }
         else if (v === 'reverse') qs.reverse();
         else if (v === 'clear') qs = qs.map(({ srcNo, ...rest }) => rest);
-        await persist(); draw(); toast('Đã sắp xếp lại và đánh số lại câu hỏi.', 'success');
+        await saveWithProgress('Đang sắp xếp lại câu hỏi'); draw(); toast('Đã sắp xếp lại và đánh số lại câu hỏi.', 'success');
+      }
+      else if (act === 'fastans') {
+        const noAns = qs.filter((x) => !x.ans).length;
+        const res = await modal({
+          title: 'Nhập đáp án nhanh', okText: 'Áp dụng đáp án', wide: true,
+          html: `<p class="muted" style="margin-top:0">Hiện có <b>${qs.length}</b> câu, trong đó <b>${noAns}</b> câu chưa có đáp án đúng. Dán hoặc gõ đáp án theo một trong các cách:</p>
+            <ul class="plain s"><li><b>Chuỗi theo thứ tự câu:</b> <code>CDBAABCDDA…</code> (có dấu cách hoặc phẩy cũng được)</li><li><b>Theo số câu:</b> <code>151.C 152.D 153.B</code> hoặc mỗi dòng <code>151 C</code> (số trong file gốc hoặc số thứ tự)</li></ul>
+            <textarea class="input" id="fa" rows="5" placeholder="Ví dụ: CDBAABCDDABCDABC…"></textarea>
+            <div class="stack" style="margin-top:8px"><label class="check"><input type="radio" name="fm" value="blank" checked> Chỉ điền các câu <b>chưa có đáp án</b></label><label class="check"><input type="radio" name="fm" value="all"> <b>Ghi đè</b> cả những câu đã có đáp án</label></div>
+            <div class="note" id="fapv" style="margin-top:10px">${ic('info', 16)}<span>Chưa nhập gì.</span></div>`,
+          onOpen: (m) => {
+            const calc = () => {
+              const r = parseAnswerString(m.querySelector('#fa').value, qs), all = m.querySelector('input[name=fm]:checked').value === 'all';
+              let ok = 0, skipHas = 0, noOpt = 0; Object.entries(r.map).forEach(([i, c]) => { const x = qs[+i]; if (!x[c]) noOpt++; else if (x.ans && !all) skipHas++; else ok++; });
+              m.querySelector('#fapv').innerHTML = `${ic('info', 16)}<span>${r.total ? `Đọc được <b>${r.total}</b> đáp án (${r.mode === 'num' ? 'theo số câu' : 'theo thứ tự'}). Sẽ gán cho <b>${ok}</b> câu${skipHas ? `, giữ nguyên ${skipHas} câu đã có đáp án` : ''}${noOpt ? `, bỏ qua ${noOpt} câu vì đáp án đó đang trống` : ''}${r.mode === 'seq' && r.total > qs.length ? `. Thừa ${r.total - qs.length} đáp án (đề chỉ có ${qs.length} câu)` : ''}${r.mode === 'seq' && r.total < qs.length ? `. Còn ${qs.length - r.total} câu cuối chưa có đáp án` : ''}.</span>` : 'Chưa nhập gì.'}</span>`;
+            };
+            m.addEventListener('input', calc); m.addEventListener('change', calc);
+          },
+          onOk: (m) => { const r = parseAnswerString(m.querySelector('#fa').value, qs); if (!r.total) throw new Error('Hãy nhập đáp án trước (vd CDBAAB… hoặc 151.C 152.D).'); return { map: r.map, all: m.querySelector('input[name=fm]:checked').value === 'all' }; },
+        });
+        if (!res) return;
+        let n = 0; qs = qs.map((x, k) => { const c = res.map[k]; if (!c || !x[c] || (x.ans && !res.all)) return x; n++; return { ...x, ans: c }; });
+        await saveWithProgress('Đang lưu đáp án'); draw(); toast(`Đã gán đáp án cho ${n} câu.`, 'success');
       }
       else if (act === 'export') exportDialog(quiz.title, qs, imgs);
       else if (act === 'import') {
@@ -202,8 +231,7 @@ async function tabQuestions({ id, quiz, box }) {
         const nImg = Object.keys(r.images || {}).length;
         imgs = r.replace ? { ...(r.images || {}) } : { ...imgs, ...(r.images || {}) };
         qs = r.replace ? r.questions : mergeQuestions(qs, r.questions);
-        if (nImg || r.replace) await saveImages(id, imgs);
-        await persist(); draw(); toast(`Đã nhập ${r.questions.length} câu${nImg ? ` và ${nImg} hình ảnh` : ''}.`, 'success');
+        await saveWithProgress(`Đang lưu ${r.questions.length} câu${nImg ? ` và ${nImg} hình` : ''}`, { images: !!(nImg || r.replace) }); draw(); toast(`Đã nhập ${r.questions.length} câu${nImg ? ` và ${nImg} hình ảnh` : ''}.`, 'success');
       }
     } catch (err) { toast(err.message, 'error'); }
   };
@@ -229,15 +257,24 @@ async function tabQuestions({ id, quiz, box }) {
 
 /** Chọn định dạng tải về: Excel, Word (.docx), PDF. */
 function exportDialog(title, qs, imgs) {
-  const opts = [['xlsx', 'Excel (.xlsx)', 'Nhập lại hệ thống được, dùng để lưu trữ', 'file'], ['word', 'Word (.docx)', 'Đáp án đúng được gạch chân', 'file'], ['pdfa', 'PDF có đáp án', 'In hoặc lưu thành PDF, kèm đáp án và lời giải', 'download'], ['pdf', 'PDF đề thi', 'Không có đáp án, để phát cho học viên', 'download']];
+  const hasImg = qs.some((x) => /\(img:/.test([x.q, x.A, x.B, x.C, x.D, x.exp].join(' ')));
+  const hasMath = qs.some((x) => /\$[^$]+\$/.test([x.q, x.A, x.B, x.C, x.D, x.exp].join(' ')));
+  const opts = [['word', 'Word (.docx)', `Ảnh được nhúng vào file${hasMath ? '; công thức thành Equation của Word' : ''}. Đáp án đúng được gạch chân`, 'file'],
+    ...(hasMath ? [['wordtxt', 'Word — công thức dạng chữ', 'Dùng khi bản Word cũ không hiện công thức (x², √, a/b…)', 'file']] : []),
+    ['pdfa', 'PDF có đáp án', 'Hộp thoại in → chọn "Lưu dưới dạng PDF". Có ảnh và công thức', 'download'], ['pdf', 'PDF đề thi', 'Không có đáp án, để phát cho học viên', 'download'],
+    ['xlsx', 'Excel — câu hỏi', `Để lưu trữ/chỉnh sửa${hasImg || hasMath ? '. Hình ghi "[hình]", công thức viết bằng chữ' : ''}`, 'file'],
+    ['ans', 'Excel — chỉ bảng đáp án', 'Cột: Câu, Số câu gốc, Đáp án đúng, Nội dung đáp án', 'file']];
   return modal({
     title: 'Tải file về', hideOk: true, cancelText: 'Đóng',
     html: `<div class="stack">${opts.map(([k, t, d, i]) => `<button class="btn block left exp-opt" data-x="${k}">${ic(i, 18)}<span><b>${t}</b><small class="muted">${d}</small></span></button>`).join('')}</div>`,
-    onOpen: (box) => box.addEventListener('click', (e) => {
+    onOpen: (box) => box.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-x]'); if (!b) return; box.close(null);
       const k = b.dataset.x;
-      if (k === 'xlsx') exportQuestionsXlsx(title, qs); else if (k === 'word') exportQuestionsWord(title, qs);
-      else { exportQuestionsPdf(title, qs, k === 'pdfa', imgs); toast('Chọn "Lưu dưới dạng PDF" trong hộp thoại in.', 'info', 5000); }
+      try {
+        if (k === 'xlsx') exportQuestionsXlsx(title, qs); else if (k === 'ans') exportAnswersXlsx(title, qs);
+        else if (k === 'word' || k === 'wordtxt') await withProgress('Đang tạo file Word', async (set) => { set(null, hasImg ? 'Đang nhúng hình ảnh…' : 'Đang tạo file…'); await exportQuestionsWord(title, qs, imgs, k === 'wordtxt'); });
+        else { exportQuestionsPdf(title, qs, k === 'pdfa', imgs); toast('Chọn "Lưu dưới dạng PDF" trong hộp thoại in.', 'info', 5000); }
+      } catch (err) { toast('Không xuất được: ' + err.message, 'error'); }
     }),
   });
 }

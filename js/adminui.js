@@ -63,12 +63,12 @@ export function mountAssignPicker(el, { classes, students, value = {}, withGuest
         <div class="row"><button type="button" class="btn sm" data-allc>Chọn tất cả lớp</button><button type="button" class="btn sm ghost" data-noc>Bỏ chọn</button></div>`
         : `<div class="note warn">${ic('alert', 16)}<span>Bạn chưa tạo lớp nào. Hãy vào mục <a href="#/admin/classes">Lớp học</a> để tạo lớp trước.</span></div>`;
     }
-    const f = st.flt.toLowerCase();
-    const list = students.filter((u) => (u.displayName + ' ' + userClasses(u).join(' ') + ' ' + displayLogin(u)).toLowerCase().includes(f));
-    return `<div class="search">${ic('search', 16)}<input class="input" data-flt placeholder="Tìm theo tên, lớp, tên đăng nhập…" value="${esc(st.flt)}"></div>
-      <div class="pick-list">${list.length ? list.map((u) => `<label class="pick-row"><input type="checkbox" data-u="${u.id}" ${st.usr.has(u.id) ? 'checked' : ''}>${avatar(u.displayName, 28)}<span><b>${esc(u.displayName)}</b><small class="muted"> ${esc(displayLogin(u))}</small></span>${classChips(u)}</label>`).join('') : '<p class="muted pad-s">Không có học viên phù hợp.</p>'}</div>
+    const list = filtered();
+    return `<div class="row"><button type="button" class="btn sm" data-allu>Chọn tất cả (${list.length})</button><button type="button" class="btn sm ghost" data-nou>Bỏ chọn tất cả</button></div><div class="search">${ic('search', 16)}<input class="input" data-flt placeholder="Tìm theo tên, lớp, tên đăng nhập…" value="${esc(st.flt)}"></div>
+      <div class="pick-list">${list.length ? list.map((u) => `<label class="pick-row"><input type="checkbox" data-u="${u.id}" ${st.usr.has(u.id) ? 'checked' : ''}>${avatar(u.displayName, 28, u.photo)}<span><b>${esc(u.displayName)}</b><small class="muted"> ${esc(displayLogin(u))}</small></span>${classChips(u)}</label>`).join('') : '<p class="muted pad-s">Không có học viên phù hợp.</p>'}</div>
       <p class="muted s">Đã chọn <b>${st.usr.size}</b> học viên.</p>`;
   }
+  const filtered = () => students.filter((u) => (u.displayName + ' ' + userClasses(u).join(' ') + ' ' + displayLogin(u)).toLowerCase().includes(st.flt.toLowerCase()));
   const drawBody = () => { el.querySelector('.aud-body').innerHTML = body(); };
   el.innerHTML = `<div class="aud-cards">${opts.map(([k, t, d, i]) => `<label class="aud-card"><input type="radio" name="aud" value="${k}" ${st.aud === k ? 'checked' : ''}><div>${ic(i, 22)}<b>${t}</b><span>${d}</span></div></label>`).join('')}</div><div class="aud-body">${body()}</div>`;
 
@@ -83,6 +83,8 @@ export function mountAssignPicker(el, { classes, students, value = {}, withGuest
     if (c) { st.cls.has(c.dataset.c) ? st.cls.delete(c.dataset.c) : st.cls.add(c.dataset.c); drawBody(); }
     else if (e.target.closest('[data-allc]')) { classes.forEach((x) => st.cls.add(x.name)); drawBody(); }
     else if (e.target.closest('[data-noc]')) { st.cls.clear(); drawBody(); }
+    else if (e.target.closest('[data-allu]')) { filtered().forEach((u) => st.usr.add(u.id)); drawBody(); }
+    else if (e.target.closest('[data-nou]')) { st.usr.clear(); drawBody(); }
   });
   let tm; el.addEventListener('input', (e) => {
     if (!e.target.hasAttribute('data-flt')) return;

@@ -47,9 +47,11 @@ export async function renderExplorer(root, p) {
   const sel = new Set(); // 'q:ID' hoặc 'f:ID'
   root.innerHTML = loading();
   const load = async () => { [folders, quizzes] = await Promise.all([getFolders(), getQuizzes()]); draw(); };
+  const keysHere = () => [...folders.filter((f) => (f.parentId || null) === fid).map((f) => 'f:' + f.id), ...quizzes.filter((q) => (q.folderId || null) === fid).map((q) => 'q:' + q.id)];
   const drawSel = () => {
     const el = root.querySelector('#selbar'); if (!el) return;
-    el.innerHTML = sel.size ? `<div class="selbar"><b>Đã chọn ${sel.size}</b><button class="btn primary sm" id="bulkAssign">${ic('send', 15)} Giao bài</button><button class="btn sm" id="bulkClear">Bỏ chọn</button></div>` : '';
+    const keys = keysHere(); if (!keys.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="selbar ${sel.size ? '' : 'light'}"><label class="chk"><input type="checkbox" id="selAll" ${sel.size && keys.every((k) => sel.has(k)) ? 'checked' : ''}><b>${sel.size ? `Đã chọn ${sel.size}/${keys.length}` : `Chọn tất cả (${keys.length})`}</b></label>${sel.size ? `<button class="btn primary sm" id="bulkAssign">${ic('send', 15)} Giao bài</button><button class="btn sm" id="bulkClear">Bỏ chọn</button>` : ''}</div>`;
   };
 
   function draw() {
@@ -101,6 +103,7 @@ export async function renderExplorer(root, p) {
     } catch (err) { toast(err.message, 'error'); }
   };
   root.onchange = (e) => {
+    if (e.target.id === 'selAll') { const keys = keysHere(); if (e.target.checked) keys.forEach((k) => sel.add(k)); else sel.clear(); draw(); return; }
     const c = e.target.closest('[data-sel]'); if (!c) return;
     c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); drawSel();
   };
