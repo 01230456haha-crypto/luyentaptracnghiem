@@ -138,7 +138,7 @@ function paragraph(p) {
     let t = s.t;
     if (s.u && out.trim() === '' || (s.u && /\t\s*$/.test(out))) { // chữ cái đáp án được gạch chân → đáp án đúng
       const rest = t + segs.slice(i + 1).map((x) => x.t).join('');
-      if (/^\s*[A-Da-d]\s*[.)]/.test(rest) && /^\s*[A-Da-d]\s*([.)]|$)/.test(t)) t = t.replace(/^(\s*)/, '$1*');
+      if (/^\s*[A-Fa-f]\s*[.)]/.test(rest) && /^\s*[A-Fa-f]\s*([.)]|$)/.test(t)) t = t.replace(/^(\s*)/, '$1*');
     }
     out += t;
   });

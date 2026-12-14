@@ -5,6 +5,7 @@ import { esc, toLoginEmail, isUsernameEmail, displayLogin, hueOf, fmtDate, fmtCl
 import { getAll, getClasses, getQuizzes, getFolders, getContent, deleteAttempts } from './data.js';
 import { ic } from './icons.js';
 import { toast, modal, confirmBox, promptBox, loading, empty, avatar, classChip, classChips, exportXlsx, safeName, readFile, debounce, pickPhoto, withProgress } from './ui.js';
+import { revokeAll } from './sessions.js';
 import { tabsHtml, isOnline, dot, answeredCount, audienceChips, folderChips } from './adminui.js';
 
 const STATUS = { active: ['Hoạt động', 'ok'], pending: ['Chờ duyệt', 'warn'], blocked: ['Đã khóa', 'bad'] };
@@ -312,7 +313,7 @@ export async function renderUserDetail(root, p) {
   function drawHead() {
     if (!u) { head.innerHTML = `<div class="card pad">${empty('alert', 'Không tìm thấy học viên')}</div>`; return; }
     const on = isOnline(u.lastSeen, 150000), cur = attempts.find((a) => a.status === 'in_progress' && (!a.deadline || a.deadline > Date.now()));
-    head.innerHTML = `<div class="card pad ud-head"><div class="ud-t">${avatar(u.displayName, 60, u.photo)}<div class="grow"><h1>${esc(u.displayName)}</h1><div class="muted">${esc(displayLogin(u))}</div><div class="row" style="margin-top:6px"><button class="btn sm" data-a="photo">${ic('upload', 14)} Đổi ảnh đại diện</button>${u.photo ? '<button class="btn sm ghost" data-a="nophoto">Xóa ảnh</button>' : ''}</div>
+    head.innerHTML = `<div class="card pad ud-head"><div class="ud-t">${avatar(u.displayName, 60, u.photo)}<div class="grow"><h1>${esc(u.displayName)}</h1><div class="muted">${esc(displayLogin(u))}</div><div class="row" style="margin-top:6px"><button class="btn sm" data-a="kick" title="Đăng xuất học viên khỏi mọi thiết bị">${ic('logout', 14)} Đăng xuất mọi thiết bị</button><button class="btn sm" data-a="photo">${ic('upload', 14)} Đổi ảnh đại diện</button>${u.photo ? '<button class="btn sm ghost" data-a="nophoto">Xóa ảnh</button>' : ''}</div>
       <div class="chips-inline" style="margin-top:6px">${classChips(u)}${statusTag(u.status)}<span class="tag">${dot(on)}${on ? 'Trực tuyến' : u.lastSeen ? 'Ngoại tuyến · ' + fmtDate(u.lastSeen) : 'Chưa từng vào'}</span></div></div></div>
       ${cur ? `<div class="note info" style="margin-top:12px">${ic('activity', 16)}<span>Đang làm <b>${esc(cur.quizTitle)}</b> từ ${fmtClock(cur.startedAt)} · đã làm ${answeredCount(cur)}/${cur.total} câu${cur.deadline ? ' · còn ' + fmtTime((cur.deadline - Date.now()) / 1000) : ''}</span></div>` : ''}
       <div class="row" style="margin-top:14px">
@@ -380,6 +381,7 @@ export async function renderUserDetail(root, p) {
       else if (a === 'xl') exportXlsx([{ name: 'Lịch sử', rows: attemptsToRows(attempts) }], 'lich-su-' + safeName(u.displayName) + '.xlsx');
       else if (a === 'delPick') { if (await confirmBox(`Xóa ${picked.size} lượt làm bài đã chọn?`, 'Xóa', true)) { await deleteAttempts([...picked].map((id) => ({ id }))); picked.clear(); toast('Đã xóa.', 'success'); } }
       else if (a === 'delAll') { if (await confirmBox('Xóa TOÀN BỘ lịch sử làm bài của học viên này?', 'Xóa hết', true)) { await deleteAttempts(attempts); picked.clear(); toast('Đã xóa lịch sử.', 'success'); } }
+      else if (a === 'kick') { const n = await revokeAll(u.id).catch((err) => { toast(err.message, 'error'); return 0; }); toast(n ? `Đã đăng xuất ${n} thiết bị của học viên.` : 'Học viên không có thiết bị nào đang đăng nhập.', n ? 'success' : 'info'); }
       else if (a === 'photo') { const ph = await pickPhoto(); if (ph) { await F.updateDoc(ref, { photo: ph }); toast('Đã đổi ảnh đại diện.', 'success'); } }
       else if (a === 'nophoto') { await F.updateDoc(ref, { photo: F.deleteField() }); toast('Đã xóa ảnh đại diện.', 'success'); }
       else if (a === 'wipe') {

@@ -100,19 +100,19 @@ async function prepareDocxImages(qs, imgs) {
   return out;
 }
 /** Word (.docx): ảnh được nhúng thật, công thức thành Equation của Word (mathText=true: công thức viết bằng chữ thường). */
-export async function exportQuestionsWord(title, qs, imgs, mathText = false) {
+export async function exportQuestionsWord(title, qs, imgs, mathText = false, cols = 1) {
   const images = await prepareDocxImages(qs, imgs);
-  downloadBlob(new Blob([buildQuestionsDocx(title, qs, { images, mathText })], { type: WORD_MIME }), safeName(title) + '.docx');
+  downloadBlob(new Blob([buildQuestionsDocx(title, qs, { images, mathText, cols })], { type: WORD_MIME }), safeName(title) + '.docx');
 }
 export const downloadTemplate = () => exportXlsx([{ name: 'Câu hỏi', rows: questionsToRows(sampleQuestions()), header: HEADERS }], 'mau-de-thi.xlsx');
 export const downloadWordTemplate = () => downloadBlob(new Blob([buildTemplateDocx()], { type: WORD_MIME }), 'mau-de-thi.docx');
 /** Xuất PDF: mở hộp thoại in của trình duyệt (chọn "Lưu dưới dạng PDF"). */
-export function exportQuestionsPdf(title, qs, withAnswers = true, imgs) {
+export function exportQuestionsPdf(title, qs, withAnswers = true, imgs, cols = 1) {
   const ifr = document.createElement('iframe');
   ifr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
   const heading = title + (withAnswers ? '' : ' (đề thi)');
   let mode = window.katex ? 'katex' : 'text', done = false;
-  const build = () => { ifr.srcdoc = questionsToPrintHtml(heading, qs, { withAnswers, imgs, math: mode }); };
+  const build = () => { ifr.srcdoc = questionsToPrintHtml(heading, qs, { withAnswers, imgs, math: mode, cols }); };
   ifr.onload = () => {
     const w = ifr.contentWindow;
     if (mode === 'katex' && !w.renderMathInElement) { mode = 'text'; build(); return; } // không tải được KaTeX → công thức viết bằng chữ

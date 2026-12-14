@@ -32,18 +32,10 @@ export async function renderLogin(root) {
     root.innerHTML = `
     <div class="auth-wrap"><div class="auth-theme">${themeBtn()}</div>
       <div class="auth">
-        <aside class="auth-hero">
-          <a class="hero-logo" href="#/"><img src="img/logo.png" alt="Luyện tập trắc nghiệm"></a>
-          <p>Luyện đề trắc nghiệm mọi lúc, mọi nơi. Theo dõi tiến độ và kết quả của bạn.</p>
-          <ul>
-            <li>${ic('bolt', 16)} Làm bài mượt trên điện thoại và máy tính</li>
-            <li>${ic('chart', 16)} Lưu lịch sử trên mọi thiết bị</li>
-            <li>${ic('target', 16)} Chấm điểm và giải thích ngay</li>
-          </ul>
-        </aside>
+        <a class="auth-logo" href="#/"><img src="img/logo.png" alt="Luyện tập trắc nghiệm"></a>
         <section class="auth-form">
           <h2>${mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}</h2>
-          <p class="muted">${mode === 'login' ? 'Chào mừng bạn quay lại' : (s.registerMode === 'approval' ? 'Tài khoản cần được giảng viên duyệt trước khi làm bài.' : 'Điền thông tin bên dưới để bắt đầu')}</p>
+          ${mode === 'login' ? '' : `<p class="muted">${s.registerMode === 'approval' ? 'Tài khoản cần được giảng viên duyệt trước khi làm bài.' : 'Điền thông tin bên dưới để bắt đầu'}</p>`}
           ${flash ? `<div class="note warn">${ic('alert', 16)}<span>${esc(flash)}</span></div>` : ''}
           <form id="f" novalidate>
             ${mode === 'login' ? `

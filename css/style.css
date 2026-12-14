@@ -543,3 +543,81 @@ body.in-exam{overflow:hidden;position:fixed;inset:0;width:100%}
 .selbar b{font-weight:600}
 
 .ck{width:44px;text-align:center}.ck .chk{display:inline-flex}tr.picked{background:var(--primary-soft)}.btn.danger{background:var(--bad);color:#fff;border-color:var(--bad)}
+
+/* chọn nhiều câu hỏi */
+.qr-ck{display:flex;align-items:flex-start;padding-top:10px;flex:none}.qr-ck input{width:18px;height:18px;cursor:pointer}
+.qrow.picked{outline:2px solid var(--primary);background:color-mix(in srgb,var(--primary-soft) 55%,var(--surface))}
+#qselbar{position:sticky;top:0;z-index:5;margin-bottom:8px}.selans{display:inline-flex;align-items:center;gap:5px}
+
+/* ============ Trang đăng nhập gọn: logo + form ============ */
+.auth{display:block;width:min(420px,100%);box-shadow:0 18px 50px rgba(30,60,130,.16)}
+.auth-logo{display:flex;justify-content:center;padding:28px 24px 4px}.auth-logo:hover{text-decoration:none}
+.auth-logo img{width:min(250px,78%);height:auto;display:block}
+.auth-form{padding:14px 34px 32px}.auth-form h2{text-align:center;margin:6px 0 16px;font-size:1.25rem}
+@media(max-width:719px){.auth-form{padding:12px 22px 26px}.auth-logo{padding-top:22px}}
+
+/* ============ Dạng câu: Đúng/Sai · điền từ · điền số ============ */
+.qtype{font-style:normal;font-size:.68rem;font-weight:700;margin-left:8px;padding:2px 9px;border-radius:99px;background:var(--primary-soft);color:var(--primary);vertical-align:middle;letter-spacing:.2px}
+.tf-list{display:grid;gap:8px}
+.tf-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:9px 12px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface)}
+.tf-row .ol{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:.85rem;background:var(--surface2);color:var(--muted)}
+.tf-btns{display:flex;gap:6px}
+.tfb{min-width:62px;height:38px;padding:0 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);font:inherit;font-weight:700;cursor:pointer;color:var(--muted);touch-action:manipulation}
+.tfb:hover:not(:disabled){border-color:var(--primary);color:var(--primary)}
+.tfb.sel{border-color:var(--primary);background:var(--primary-soft);color:var(--primary)}
+.tfb.correct{border-color:var(--ok);background:var(--ok-soft);color:var(--ok)}
+.tf-row.ok{border-color:var(--ok);background:var(--ok-soft)}.tf-row.no{border-color:var(--bad);background:var(--bad-soft)}
+.tf-row.static{grid-template-columns:auto 1fr auto}.tf-res{display:grid;text-align:right;font-size:.82rem;color:var(--muted)}.tf-res b.ok{color:var(--ok)}.tf-res b.no{color:var(--bad)}
+.ans-input{margin:2px 0 4px}.ans-input .input{font-size:1.05rem;padding:12px 14px;max-width:440px}
+.ans-input.ok .input{border-color:var(--ok);background:var(--ok-soft)}.ans-input.no .input{border-color:var(--bad);background:var(--bad-soft)}
+.ans-review{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.ar{padding:10px 14px;border-radius:12px;border:1.5px solid var(--line)}.ar small{display:block;color:var(--muted);font-size:.78rem}.ar.ok{border-color:var(--ok);background:var(--ok-soft)}.ar.no{border-color:var(--bad);background:var(--bad-soft)}
+/* ============ Nút dạng biểu tượng ============ */
+.seg-ic{display:inline-flex;background:var(--surface2);border-radius:99px;padding:3px;gap:2px}
+.seg-ic button{width:34px;height:34px;border:none;background:transparent;border-radius:50%;display:grid;place-items:center;color:var(--muted);cursor:pointer}
+.seg-ic button.on{background:var(--primary);color:var(--primary-ink,#fff)}
+.flag.icon{width:38px;height:38px;padding:0;display:grid;place-items:center;border-radius:50%}
+.icon-lg{width:48px;height:48px;padding:0;display:grid;place-items:center;border-radius:14px}
+.exam .eb-c .qcount{min-width:92px;justify-content:center}
+/* ============ Trình soạn: chọn dạng câu ============ */
+.type-seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.type-seg button{padding:7px 14px;border-radius:99px;border:1.5px solid var(--line);background:var(--surface);font:inherit;font-weight:600;cursor:pointer;color:var(--muted)}
+.type-seg button.on{background:var(--primary);color:var(--primary-ink,#fff);border-color:var(--primary)}
+.tf-edit{display:flex;gap:16px;padding:2px 2px 4px}.tf-edit label{display:inline-flex;gap:6px;align-items:center;cursor:pointer}
+.qr-o.tf{display:grid;gap:4px}.qr-o.tf>span{display:flex;gap:8px;align-items:flex-start}.qr-o.tf .ok{color:var(--ok)}.qr-o.tf .no{color:var(--bad)}
+.tfset{display:inline-flex;gap:4px;margin-left:auto;flex:none}.sa.bad.on{background:var(--bad);border-color:var(--bad)}
+/* ============ Gọn hơn: chữ & ô đáp án nhỏ lại, ảnh bo góc ============ */
+.exam .qtext{font-size:calc(.98em * var(--z))}
+.exam .opt .ot,.exam .tf-row .ot{font-size:calc(.95em * var(--z))}
+.exam .opt{padding:10px 12px;gap:10px}.exam .opt .ol{width:30px;height:30px;font-size:.9rem}
+.exam .qcard{padding:16px 18px}.exam .opts{gap:8px}
+.qimg{border-radius:8px;border:1px solid var(--line);background:#fff;padding:3px}
+@media(max-width:719px){.exam .qcard{padding:14px 14px}.exam .qtext{font-size:calc(.96em * var(--z))}.tf-row{grid-template-columns:auto 1fr}.tf-btns{grid-column:1/-1;justify-content:flex-end}}
+
+.kpi.part b{color:var(--warn)}.rstat.part{color:var(--warn)}.qcard.review.part{border-left-color:var(--warn)}
+
+/* ============ Thiết bị đã đăng nhập ============ */
+.dev-h{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px}
+.dev-list{display:grid;gap:8px}.dev-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.dev-ic{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--primary-soft);color:var(--primary);flex:none}
+
+.sortbox{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}.sortbox .input{padding:8px 10px;width:auto;font-size:.9rem}
+
+.cols-pick{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;color:var(--muted);font-size:.9rem}.seg-ic.wide button{width:42px}
+
+/* ============ Thẻ câu hỏi (trình soạn) vừa khít điện thoại ============ */
+@media(max-width:719px){
+  .qrow{flex-wrap:wrap;gap:8px 10px;padding:12px}
+  .qrow>.qr-ck{order:1}.qrow>.qr-n{order:2}.qrow>.qr-b{order:3;flex:1 1 calc(100% - 96px);min-width:0}
+  .qrow>.qr-a{order:4;flex:1 1 100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px;border-top:1px solid var(--line);padding-top:6px}
+  .qr-o span,.qr-o.tf>span{white-space:normal;overflow:visible;text-overflow:clip;min-width:0;word-break:break-word}
+  .qr-o.tf>span{flex-wrap:wrap}.tfset{margin-left:0}
+  .qrow.editing{display:block}.qrow.editing .qr-n{display:none}
+  .setans{flex-wrap:wrap}
+}
+
+@media(max-width:719px){
+  .qrow>.qr-a{flex-direction:row!important;align-items:center}
+  .qr-b .tag{white-space:normal;max-width:100%;line-height:1.35}
+  .qlist,.qrow{max-width:100%;min-width:0}.qr-b{overflow-wrap:anywhere}
+}

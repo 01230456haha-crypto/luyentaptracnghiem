@@ -4,7 +4,8 @@ import { state, go, hooks, isGuest, isAdmin, authError } from './state.js';
 import { esc, byName, canSeeQuiz, quizAccess, fmtDate, fmtTime, fmtScore, buildPlan, displayLogin, audienceOf, folderAudience, folderChain, isOn, shuffle, userClasses, isValidQuestion } from './lib.js';
 import { getFolders, getQuizzes, getQuiz, getContent, getAttemptsWhere } from './data.js';
 import { ic } from './icons.js';
-import { toast, modal, loading, empty, avatar, classChip, classChips, debounce, store, applyTheme, currentTheme, isSoundOn, setSound, beep, pickPhoto } from './ui.js';
+import { toast, modal, loading, empty, avatar, classChip, classChips, debounce, store, applyTheme, currentTheme, isSoundOn, setSound, beep, pickPhoto, confirmBox } from './ui.js';
+import { listSessions, revokeSession, revokeAll, currentSid } from './sessions.js';
 
 const myAttempts = () => getAttemptsWhere('uid', state.user.uid);
 const scoreClass = (a) => ((a.score ?? 0) >= (a.passScore ?? 5) ? 'good' : 'bad');
@@ -173,11 +174,24 @@ export function renderProfile(root) {
       ${sw('dark', 'Giao diện tối', 'Dịu mắt khi học buổi tối.', currentTheme() === 'dark')}
       ${sw('snd', 'Âm thanh khi luyện tập', 'Tiếng "tưng" khi đúng, "bụp" khi sai.', isSoundOn())}
       <div class="cfg-row" style="padding-top:12px"><div><b>Cỡ chữ khi làm bài</b></div><div class="bigseg sm"><label><input type="radio" name="zs" value="small" ${zsel === 'small' ? 'checked' : ''}><span>Nhỏ</span></label><label><input type="radio" name="zs" value="mid" ${zsel === 'mid' ? 'checked' : ''}><span>Vừa</span></label><label><input type="radio" name="zs" value="big" ${zsel === 'big' ? 'checked' : ''}><span>Lớn</span></label></div></div></div>
+    ${guest ? '' : `<div class="card pad" style="margin-top:14px"><div class="dev-h"><div><h3 style="margin:0">Thiết bị đã đăng nhập</h3><p class="muted s" style="margin:2px 0 0">Nếu thấy thiết bị lạ, hãy đăng xuất nó rồi đổi mật khẩu.</p></div><button class="btn sm danger-o" id="outOthers" hidden>${ic('logout', 15)} Đăng xuất thiết bị khác</button></div><div id="devList" class="dev-list"><span class="muted">Đang tải…</span></div></div>`}
     <div class="card pad" style="margin-top:14px"><h3>Tài khoản</h3><div class="row">
       ${canPw ? `<button class="btn" id="pw">${ic('key', 16)} Đổi mật khẩu</button>` : ''}
       <button class="btn danger-o" id="out">${ic('logout', 16)} ${guest ? 'Thoát chế độ khách' : 'Đăng xuất'}</button></div></div>`;
   const $ = (s) => root.querySelector(s);
   $('#out').onclick = () => hooks.logout();
+  const ago = (t) => { const m = Math.round((Date.now() - (t || 0)) / 60000); return !t ? 'chưa rõ' : m < 2 ? 'vừa xong' : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.round(m / 60)} giờ trước` : fmtDate(t); };
+  async function drawDevices() {
+    const el = $('#devList'); if (!el) return;
+    try {
+      const me = currentSid(), list = (await listSessions(state.user.uid)).filter((x) => !x.revoked);
+      el.innerHTML = list.length ? list.map((x) => `<div class="dev-row"><span class="dev-ic">${ic(x.mobile ? 'phone' : 'monitor', 22)}</span><div class="grow"><b>${esc(x.device || 'Thiết bị')}</b>${x.id === me ? ' <span class="tag ok">Thiết bị này</span>' : ''}<div class="muted s">Đăng nhập ${x.createdAt ? fmtDate(x.createdAt) : '—'} · hoạt động ${ago(x.lastSeen)}</div></div>${x.id === me ? '' : `<button class="btn sm" data-rev="${x.id}">Đăng xuất</button>`}</div>`).join('') : '<span class="muted">Chưa có thiết bị nào.</span>';
+      $('#outOthers').hidden = !list.some((x) => x.id !== me);
+    } catch (e) { el.innerHTML = '<span class="muted">Chưa bật được tính năng này (cần cập nhật luật Firestore — xem file firestore.rules).</span>'; }
+  }
+  drawDevices();
+  $('#devList')?.addEventListener('click', async (e) => { const b = e.target.closest('[data-rev]'); if (!b) return; b.disabled = true; await revokeSession(b.dataset.rev).catch((err) => toast(err.message, 'error')); toast('Đã đăng xuất thiết bị đó.', 'success'); drawDevices(); });
+  $('#outOthers')?.addEventListener('click', async () => { if (!(await confirmBox('Đăng xuất tất cả thiết bị khác? Chỉ thiết bị này còn đăng nhập.', 'Đăng xuất thiết bị khác'))) return; const n = await revokeAll(state.user.uid, currentSid()).catch((err) => { toast(err.message, 'error'); return 0; }); toast(`Đã đăng xuất ${n} thiết bị.`, 'success'); drawDevices(); });
   $('#dark').onchange = (e) => { const t = e.target.checked ? 'dark' : 'light'; store.set('quiz_theme', t); applyTheme(t); };
   $('#snd').onchange = (e) => { setSound(e.target.checked); if (e.target.checked) beep('ok'); };
   root.querySelectorAll('input[name=zs]').forEach((r) => (r.onchange = () => { store.set('quiz_zoom', { small: 0, mid: 1, big: 3 }[r.value]); toast('Đã đổi cỡ chữ.', 'success'); }));

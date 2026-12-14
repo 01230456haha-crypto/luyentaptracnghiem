@@ -11,6 +11,7 @@ import * as AD from './admin.js';
 import { renderQuizEditor } from './admin-quiz.js';
 import * as AU from './admin-users.js';
 import * as AR from './admin-results.js';
+import { startSession, endSession, stopSession } from './sessions.js';
 import { SITE_NAME } from './config.js';
 
 const rail = document.getElementById('rail');
@@ -116,7 +117,7 @@ function renderSetup() {
 
 // ---------- Trực tuyến (heartbeat) ----------
 let presenceT = null;
-function stopPresence() { clearInterval(presenceT); presenceT = null; }
+function stopPresence() { clearInterval(presenceT); presenceT = null; stopSession(); }
 function startPresence() {
   stopPresence();
   if (!state.user || isGuest()) return;
@@ -139,12 +140,14 @@ hooks.boot = async (u) => {
       } catch (e) { state.flash = authError(e); await A.signOut(auth); return; }
     }
     startPresence();
+    if (!isGuest()) startSession(() => { state.flash = 'Tài khoản đã được đăng xuất khỏi thiết bị này từ một thiết bị khác.'; hooks.logout(true); }); // phiên thiết bị
     // Giáo viên vừa đăng nhập thì vào thẳng trang chủ giáo viên
     if (state.profile.role === 'admin' && ['', '#', '#/', '#/login'].includes(location.hash)) location.replace('#/admin/exams');
   }
   state.ready = true; route();
 };
-hooks.logout = async () => {
+hooks.logout = async (remote) => {
+  if (!remote) await endSession();
   try { if (state.user && !isGuest()) await F.updateDoc(F.doc(db, 'users', state.user.uid), { lastSeen: 0 }); } catch (e) { /* bỏ qua */ }
   await A.signOut(auth); location.hash = '#/login';
 };

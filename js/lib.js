@@ -1,9 +1,9 @@
 // ============================================================
 // lib.js — các hàm THUẦN (không đụng tới trình duyệt/Firebase), đã có test.
 // ============================================================
-export const KEYS = ['A', 'B', 'C', 'D'];
+export const KEYS = ['A', 'B', 'C', 'D', 'E', 'F']; // tối đa 6 đáp án; thường dùng A–D, E–F khi cần
 export const MODES = { practice: 'Luyện tập', step: 'Thi từng câu', scroll: 'Thi trải dài' };
-export const HEADERS = ['STT', 'Mã câu', 'Câu hỏi', 'A', 'B', 'C', 'D', 'Đáp án', 'Giải thích'];
+export const HEADERS = ['STT', 'Mã câu', 'Loại', 'Câu hỏi', 'A', 'B', 'C', 'D', 'E', 'F', 'Đáp án', 'Sai số', 'Giải thích'];
 export const USERNAME_DOMAIN = 'quiz.local';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -40,10 +40,10 @@ export function shuffle(arr, rnd = Math.random) {
 export function normalizeAnswer(v) {
   const s = String(v ?? '').trim().toUpperCase();
   if (!s) return '';
-  let m = s.match(/^[(\[]?([A-D])[)\].]?$/);
+  let m = s.match(/^[(\[]?([A-F])[)\].]?$/);
   if (m) return m[1];
-  if (/^[1-4]$/.test(s)) return KEYS[+s - 1];
-  m = s.match(/^(?:ĐÁP ÁN|DAP AN|ANSWER)\s*[:：]?\s*([A-D])\b/);
+  if (/^[1-6]$/.test(s)) return KEYS[+s - 1];
+  m = s.match(/^(?:ĐÁP ÁN|DAP AN|ANSWER)\s*[:：]?\s*([A-F])\b/);
   return m ? m[1] : '';
 }
 
@@ -97,7 +97,7 @@ export function autoFenceBlock(text) {
 const IMG_RE = /!\[([^\]]*)\]\(img:([\w-]+)\)/g;
 export const stripImages = (t) => String(t ?? '').replace(IMG_RE, '[hình]');
 export const imageIds = (t) => [...String(t ?? '').matchAll(IMG_RE)].map((m) => m[2]);
-const withImages = (html, imgs) => html.replace(IMG_RE, (m, alt, id) => (imgs && imgs[id] ? `<img class="qimg"${/^\d+$/.test(alt) ? ` style="width:${alt}px"` : ''} alt="hình" loading="lazy" src="${imgs[id]}">` : '<span class="tag">[hình]</span>'));
+const withImages = (html, imgs) => html.replace(IMG_RE, (m, alt, id) => (imgs && imgs[id] ? `<img class="qimg"${/^\d+$/.test(alt) ? ` style="width:${Math.min(Math.round(alt * 0.8), 460)}px"` : ''} alt="hình" loading="lazy" src="${imgs[id]}">` : '<span class="tag">[hình]</span>'));
 
 /** Văn bản → HTML an toàn: khối mã ```...``` và `mã nội dòng`; còn lại giữ xuống dòng. */
 export function richText(s, imgs) {
@@ -157,8 +157,10 @@ export function pdfItemsToLines(items) {
 const ALIAS = {
   id: ['mã câu', 'ma cau', 'mã', 'ma', 'id', 'code'],
   q: ['câu hỏi', 'cau hoi', 'question', 'q', 'nội dung', 'noi dung'],
-  A: ['a'], B: ['b'], C: ['c'], D: ['d'],
+  A: ['a'], B: ['b'], C: ['c'], D: ['d'], E: ['e'], F: ['f'],
   ans: ['đáp án', 'dap an', 'answer', 'ans', 'đ/a', 'đáp án đúng'],
+  type: ['loại', 'loai', 'dạng', 'dang', 'loại câu', 'type'],
+  tol: ['sai số', 'sai so', 'tolerance', 'tol'],
   exp: ['giải thích', 'giai thich', 'lời giải', 'loi giai', 'explanation', 'exp'],
 };
 function pick(row, names) {
@@ -168,11 +170,19 @@ function pick(row, names) {
 
 /** Câu hỏi đã hoàn chỉnh (làm bài được): có nội dung, ít nhất 2 đáp án, và đáp án đúng trỏ vào một đáp án có chữ/ảnh. */
 export function isValidQuestion(q) {
-  return !!(q && String(q.q || '').trim() && q.ans && String(q[q.ans] || '').trim() && KEYS.filter((k) => String(q[k] || '').trim()).length >= 2);
+  return !!(q && String(q.q || '').trim() && !questionProblem(q));
 }
 /** Lý do câu hỏi chưa hoàn chỉnh (rỗng nếu đã đủ). */
 export function questionProblem(q) {
-  const filled = KEYS.filter((k) => String(q[k] || '').trim()), p = [];
+  const t = qtype(q), filled = KEYS.filter((k) => String(q[k] || '').trim()), p = [];
+  if (t === 'tf') {
+    if (!filled.length) p.push('cần ít nhất 1 ý (a, b, c, d)');
+    const miss = filled.filter((k) => !['T', 'F'].includes(String(q.ans || '')[KEYS.indexOf(k)]));
+    if (filled.length && miss.length) p.push(`chưa chọn Đúng/Sai cho ý ${miss.map((k) => k.toLowerCase()).join(', ')}`);
+    return p.join('; ');
+  }
+  if (t === 'fill') return acceptedAnswers(q).length ? '' : 'chưa có đáp án';
+  if (t === 'num') { const v = acceptedAnswers(q); return v.length && v.every((x) => Number.isFinite(parseNum(x))) ? '' : v.length ? 'đáp án phải là số' : 'chưa có đáp án'; }
   if (filled.length < 2) p.push('cần ít nhất 2 đáp án');
   if (!q.ans) p.push('chưa có đáp án đúng');
   else if (!String(q[q.ans] || '').trim()) p.push(`đáp án ${q.ans} đang để trống`);
@@ -189,11 +199,16 @@ export function finalize(items, { strict = false } = {}) {
     const q = autoFenceCode(normalizeText(it.q).trim());
     const o = {};
     KEYS.forEach((k) => (o[k] = autoFenceBlock(normalizeText(it[k]).replace(/^\n+/, '').replace(/\s+$/, ''))));
+    const type = QTYPES[it.type] ? it.type : 'mc';
+    if (type === 'fill' || type === 'num') KEYS.forEach((k) => (o[k] = '')); // điền từ/số không có phương án
     const filled = KEYS.filter((k) => o[k]);
     if (!q && !filled.length) return; // dòng trống
     if (!q) return errors.push(`${label}: thiếu nội dung câu hỏi`);
-    const ans = normalizeAnswer(it.ans), prob = questionProblem({ ...o, ans });
-    const hint = !ans ? ' — trong Word hãy gạch chân chữ cái đáp án đúng, hoặc thêm dòng "Đáp án: A"' : '';
+    const ans = type === 'mc' ? normalizeAnswer(it.ans) : type === 'tf' ? normalizeTf(it.rawAns ?? it.ans, o) : String(it.rawAns ?? it.ans ?? '').trim();
+    const tol = type === 'num' ? Math.max(0, parseNum(it.tol) || 0) : 0;
+    ['E', 'F'].forEach((k) => { if (!o[k]) delete o[k]; }); // đáp án E, F chỉ lưu khi có nội dung
+    const prob = questionProblem({ q, ...o, type, ans, tol });
+    const hint = type === 'mc' && !ans ? ' — trong Word hãy gạch chân chữ cái đáp án đúng, hoặc thêm dòng "Đáp án: A"' : '';
     if (prob && strict) return errors.push(`${label}: ${prob}${hint}`);
     if (prob) warnings.push(`${label} ("${stripImages(q).replace(/\s+/g, ' ').slice(0, 28)}"): ${prob}${hint}`);
     let id = sanitizeId(it.id) || 'q' + (questions.length + 1);
@@ -201,26 +216,34 @@ export function finalize(items, { strict = false } = {}) {
     while (used.has(id)) id = `${base}_${n++}`;
     used.add(id);
     const sn = +it.num > 0 ? { srcNo: +it.num } : {}; // số câu ghi trong file gốc (vd 151) — để sắp xếp / đối chiếu
-    questions.push({ id, q, ...o, ans, exp: normalizeText(it.exp).trim(), ...sn });
+    questions.push({ id, q, ...o, ...(type !== 'mc' ? { type } : {}), ans, ...(tol ? { tol } : {}), exp: normalizeText(it.exp).trim(), ...sn });
   });
   return { questions, errors, warnings };
 }
 
+/** "Đúng/Sai", "điền số", "tf"… → mc | tf | fill | num (rỗng = trắc nghiệm). */
+export function typeFromLabel(v) {
+  const t = String(v ?? '').toLowerCase().trim(); if (!t) return 'mc';
+  if (/đúng|dung|đ\/s|d\/s|^tf$|true/.test(t)) return 'tf';
+  if (/số|so\b|^num/.test(t)) return 'num';
+  if (/điền|dien|từ|tu\b|fill|ngắn|text/.test(t)) return 'fill';
+  return 'mc';
+}
 export function rowsToQuestions(rows, opts) {
   return finalize(rows.map((r, i) => ({
     _row: i + 2,
     id: pick(r, ALIAS.id), q: pick(r, ALIAS.q),
-    A: pick(r, ALIAS.A), B: pick(r, ALIAS.B), C: pick(r, ALIAS.C), D: pick(r, ALIAS.D),
-    ans: pick(r, ALIAS.ans), exp: pick(r, ALIAS.exp),
+    A: pick(r, ALIAS.A), B: pick(r, ALIAS.B), C: pick(r, ALIAS.C), D: pick(r, ALIAS.D), E: pick(r, ALIAS.E), F: pick(r, ALIAS.F),
+    ans: pick(r, ALIAS.ans), exp: pick(r, ALIAS.exp), type: typeFromLabel(pick(r, ALIAS.type)), tol: pick(r, ALIAS.tol),
   })), opts);
 }
 
 /** Tách một dòng có nhiều đáp án ("A. xxx   B. yyy") thành từng đáp án. Dòng phải bắt đầu bằng nhãn A/B/C/D. */
 function splitOptions(line) {
-  const re = /(^|\s)(\*?)([A-Da-d])[.)]\s*/g; const hits = []; let m;
+  const re = /(^|\s)(\*?)([A-Fa-f])[.)]\s*/g; const hits = []; let m;
   while ((m = re.exec(line))) hits.push({ start: m.index + m[1].length, end: re.lastIndex, key: m[3].toUpperCase(), star: m[2] === '*' });
   if (!hits.length || hits[0].start !== line.search(/\S/)) return null;
-  const chain = [hits[0]]; // chỉ giữ chuỗi liên tiếp A, B, C, D
+  const chain = [hits[0]]; // chỉ giữ chuỗi liên tiếp A, B, C, D, E, F
   for (const h of hits.slice(1)) if (h.key.charCodeAt(0) === chain[chain.length - 1].key.charCodeAt(0) + 1) chain.push(h);
   return chain.map((h, i) => ({ key: h.key, star: h.star, text: line.slice(h.end, i + 1 < chain.length ? chain[i + 1].start : line.length).trim() }));
 }
@@ -230,7 +253,7 @@ export function htmlToQuestionText(html) {
   const dec = (t) => t.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
   let h = String(html || '').replace(/<u>([\s\S]*?)<\/u>/gi, (m, inner) => {
     const t = inner.replace(/<[^>]+>/g, '');
-    return /^\s*[A-Da-d]\s*[.)]/.test(t) ? '*' + t.replace(/^\s+/, '') : t;
+    return /^\s*[A-Fa-f]\s*[.)]/.test(t) ? '*' + t.replace(/^\s+/, '') : t;
   });
   const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
   const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', '+': '₊', '-': '₋', '−': '₋', '=': '₌', '(': '₍', ')': '₎', a: 'ₐ', e: 'ₑ', o: 'ₒ', x: 'ₓ', i: 'ᵢ', j: 'ⱼ', n: 'ₙ' };
@@ -251,7 +274,7 @@ export function parseQuestionText(text, opts) {
   const rePart = /^\s*PH[ẦA]N\s+[IVXLC\d]+\b/i;
   let lines = normalizeText(text).split('\n');
   { // bảng đáp án ở cuối tài liệu (mỗi dòng "151 C" hoặc "151\tC", có thể có dòng tiêu đề "Câu | Đáp án")
-    const keyRe = /^\s*(?:câu\s*)?(\d{1,4})\s*[.\-:)\t ]+\s*([A-Da-d])\s*$/i, hdrRe = /^\s*(?:(?:stt|số câu|câu)\s*[\t ]*)?(?:đáp án|dap an|answer)\s*$/i;
+    const keyRe = /^\s*(?:câu\s*)?(\d{1,4})\s*[.\-:)\t ]+\s*([A-Fa-f])\s*$/i, hdrRe = /^\s*(?:(?:stt|số câu|câu)\s*[\t ]*)?(?:đáp án|dap an|answer)\s*$/i;
     let cut = lines.length, cnt = 0;
     for (let i = lines.length - 1; i >= 0; i--) {
       const l = lines[i].trim();
@@ -261,7 +284,12 @@ export function parseQuestionText(text, opts) {
     if (cnt >= 3) { lines.slice(cut).forEach((l) => { const m = l.trim().match(keyRe); if (m) keyPairs.push([+m[1], m[2].toUpperCase()]); }); lines = lines.slice(0, cut); }
   }
   const hasPrefix = lines.some((l) => reQ.test(l));
-  const start = (t, num) => { cur = { q: t, A: '', B: '', C: '', D: '', ans: '', exp: '', num: num ? +num : 0 }; out.push(cur); field = 'q'; };
+  const reTag = /^\s*[\[(]\s*(đúng\s*\/?\s*sai|đ\s*\/\s*s|điền\s*từ|điền\s*số|trả\s*lời\s*ngắn)\s*[\])]\s*[:.\-]?\s*/i;
+  const start = (t, num) => {
+    let type = '';
+    const tg = t.match(reTag); if (tg) { type = /đúng|đ\s*\/|sai/i.test(tg[1]) ? 'tf' : /số/i.test(tg[1]) ? 'num' : 'fill'; t = t.slice(tg[0].length); } // nhãn [Đúng/Sai] [Điền từ] [Điền số] ở đầu câu
+    cur = { q: t, A: '', B: '', C: '', D: '', E: '', F: '', ans: '', exp: '', num: num ? +num : 0, type }; out.push(cur); field = 'q';
+  };
   const add = (txt) => { cur[field] = (cur[field] ? cur[field] + '\n' : '') + txt; };
   for (const raw of lines) {
     const line = raw.trim();
@@ -271,9 +299,9 @@ export function parseQuestionText(text, opts) {
     if (!line) continue;
     let m;
     // bảng đáp án cuối đề, mỗi đáp án một dòng: "ĐÁP ÁN" / "252. D" / "257. B" (số = số câu trong đề)
-    if (keyMode && cur && !cur.ans && /^[A-Da-d]$/.test(line)) { cur.ans = line.toUpperCase(); keyMode = false; continue; } // "Đáp án:" rồi đáp án ở dòng dưới
+    if (keyMode && cur && !cur.ans && /^[A-Fa-f]$/.test(line)) { cur.ans = line.toUpperCase(); keyMode = false; continue; } // "Đáp án:" rồi đáp án ở dòng dưới
     if (finished || keyMode) {
-      const ps = [...line.matchAll(/(?:câu\s*)?(\d{1,4})\s*[.\-:)]?\s*([A-Da-d])(?![A-Za-z\u00C0-\u1EF9])/gi)];
+      const ps = [...line.matchAll(/(?:câu\s*)?(\d{1,4})\s*[.\-:)]?\s*([A-Fa-f])(?![A-Za-z\u00C0-\u1EF9])/gi)];
       if (ps.length) { ps.forEach((p) => keyPairs.push([+p[1], p[2].toUpperCase()])); continue; }
       if (finished) continue; // sau "HẾT": bỏ qua mọi thứ khác
       keyMode = false;
@@ -282,11 +310,12 @@ export function parseQuestionText(text, opts) {
     if (/^\s*(?:bảng\s+)?(?:đáp án|dap an)\s*[:：]?\s*$/i.test(line)) { keyMode = true; continue; }
     if (rePart.test(line)) { cur = null; field = null; continue; } // tiêu đề phần: bỏ qua
     if (/đáp án|dap an|answer/i.test(line)) { // bảng đáp án cuối đề: "Đáp án: 1.A 2.B 3.C ..."
-      const ps = [...line.matchAll(/(\d{1,3})\s*[.\-:)]?\s*([A-Da-d])(?![A-Za-z\u00C0-\u1EF9])/g)];
+      const ps = [...line.matchAll(/(\d{1,3})\s*[.\-:)]?\s*([A-Fa-f])(?![A-Za-z\u00C0-\u1EF9])/g)];
       if (ps.length >= 3) { ps.forEach((p) => keyPairs.push([+p[1], p[2].toUpperCase()])); continue; }
     }
     if (cur && (m = line.match(reExp))) { cur.exp = m[1]; field = 'exp'; continue; }
-    if (cur && (m = line.match(reAns))) { cur.ans = normalizeAnswer(m[1]); field = 'ans'; continue; }
+    if (cur && (m = line.match(/^\s*sai\s*số\s*[:：]\s*(.+)$/i))) { cur.tol = m[1].trim(); continue; }
+    if (cur && (m = line.match(reAns))) { cur.ans = normalizeAnswer(m[1]); cur.rawAns = m[1].trim(); field = 'ans'; continue; }
     if (cur) {
       const opts = splitOptions(line);
       if (opts) { opts.forEach((o) => { cur[o.key] = o.text; if (o.star) cur.ans = o.key; }); field = opts[opts.length - 1].key; continue; }
@@ -297,6 +326,7 @@ export function parseQuestionText(text, opts) {
     if (field === 'ans') { if (!hasPrefix) start(line); continue; }
     add(looksLikeCode(line) ? raw.replace(/\t/g, '    ').replace(/\s+$/, '') : line); // dòng nối tiếp (mã nguồn giữ thụt lề)
   }
+  out.forEach((x) => { if (!x.type && !KEYS.some((k) => x[k]) && x.rawAns) x.type = Number.isFinite(parseNum(x.rawAns)) ? 'num' : 'fill'; }); // không có phương án + có đáp án: điền số / điền từ
   keyPairs.forEach(([n, a]) => { const t = out.find((x) => x.num === n) || out[n - 1]; if (t && !t.ans) t.ans = a; }); // ưu tiên khớp số câu thật, không có thì theo thứ tự
   return finalize(out, opts);
 }
@@ -309,7 +339,7 @@ export function sampleQuestions() {
   ];
 }
 export function questionsToRows(qs) {
-  return qs.map((q, i) => ({ 'STT': i + 1, 'Mã câu': q.id, 'Câu hỏi': q.q, A: q.A, B: q.B, C: q.C, D: q.D, 'Đáp án': q.ans, 'Giải thích': q.exp || '' }));
+  return qs.map((q, i) => ({ 'STT': i + 1, 'Mã câu': q.id, 'Loại': QTYPES[qtype(q)], 'Câu hỏi': q.q, A: q.A, B: q.B, C: q.C, D: q.D, E: q.E || '', F: q.F || '', 'Đáp án': qtype(q) === 'tf' ? [...String(q.ans || '')].map((c) => (c === 'T' ? 'Đ' : c === 'F' ? 'S' : '')).join('') : q.ans, 'Sai số': q.tol || '', 'Giải thích': q.exp || '' }));
 }
 export function questionsToWordHtml(title, qs) {
   const p = (s) => esc(s).replace(/\n/g, '<br>');
@@ -337,24 +367,71 @@ export function newQuestionId(qs) {
 }
 
 // ---------- Làm bài ----------
+// ---------- Dạng câu hỏi: trắc nghiệm (mc), Đúng/Sai (tf), điền từ (fill), điền số (num) ----------
+export const QTYPES = { mc: 'Trắc nghiệm', tf: 'Đúng/Sai', fill: 'Điền từ', num: 'Điền số' };
+export const qtype = (q) => (q && QTYPES[q.type] ? q.type : 'mc');
+/** Số thực từ chuỗi người dùng gõ (chấp nhận dấu phẩy thập phân, bỏ khoảng trắng). NaN nếu không phải số. */
+export function parseNum(s) {
+  const t = String(s ?? '').trim().replace(/\s+/g, '').replace(',', '.');
+  return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) ? Number(t) : NaN;
+}
+const normFill = (s) => String(s ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+/** Các đáp án chấp nhận của câu điền từ/điền số (ngăn cách bằng | hoặc xuống dòng). */
+export const acceptedAnswers = (q) => String(q.ans ?? '').split(/\||\n/).map((x) => x.trim()).filter(Boolean);
+/** Đúng/Sai: đáp án dạng chuỗi ký tự theo vị trí a–f: T (đúng) / F (sai) / - (không có ý). Nhận "ĐSĐS", "DSDS", "TFTT", "a-Đ b-S c-Đ d-S"… */
+export function normalizeTf(raw, o) {
+  const has = (k) => String(o[k] || '').trim() !== '', r = String(raw ?? '').trim();
+  if (new RegExp(`^[TF-]{${KEYS.length}}$`).test(r)) return KEYS.map((k, i) => (has(k) ? (r[i] === '-' ? '-' : r[i]) : '-')).join('');
+  const val = (c) => ('ĐDTY1'.includes(c.toUpperCase()) ? 'T' : 'F');
+  const lab = [...r.matchAll(/([A-Fa-f])\s*[-:=.)]\s*([ĐđSsDdTtFf01])/g)];
+  if (lab.length >= 2) { const m = {}; lab.forEach((x) => (m[x[1].toUpperCase()] = val(x[2]))); return KEYS.map((k) => (has(k) ? m[k] || '-' : '-')).join(''); }
+  const chars = [...r.toUpperCase().replace(/[^ĐSDTF01YN]/g, '')]; let i = 0;
+  return KEYS.map((k) => (has(k) ? (i < chars.length ? val(chars[i++]) : '-') : '-')).join('');
+}
+/** Điểm một câu (0..1). Đúng/Sai: thang đề thi 1 ý = 0,1 · 2 ý = 0,25 · 3 ý = 0,5 · 4 ý = 1 (đề có số ý khác: theo tỉ lệ). */
+export function gradeQuestion(q, a) {
+  const t = qtype(q);
+  if (t === 'tf') {
+    let answered = false, right = 0, total = 0;
+    KEYS.forEach((k, i) => { if (!String(q[k] || '').trim()) return; total++; const m = String(a || '')[i]; if (m === 'T' || m === 'F') { answered = true; if (m === String(q.ans || '')[i]) right++; } });
+    return { answered, credit: !total ? 0 : total === 4 ? [0, 0.1, 0.25, 0.5, 1][right] : right / total };
+  }
+  if (a === undefined || a === null || String(a).trim() === '') return { answered: false, credit: 0 };
+  if (t === 'fill') return { answered: true, credit: acceptedAnswers(q).map(normFill).includes(normFill(a)) ? 1 : 0 };
+  if (t === 'num') {
+    const x = parseNum(a), tol = Math.max(0, +q.tol || 0);
+    return { answered: true, credit: Number.isFinite(x) && acceptedAnswers(q).map(parseNum).some((v) => Number.isFinite(v) && Math.abs(x - v) <= tol + 1e-9) ? 1 : 0 };
+  }
+  return { answered: true, credit: a === q.ans ? 1 : 0 };
+}
+/** Mô tả đáp án đúng dạng chữ (cho xuất file / xem lại). */
+export function answerText(q) {
+  const t = qtype(q);
+  if (t === 'tf') return KEYS.filter((k) => String(q[k] || '').trim()).map((k) => `${k.toLowerCase()}) ${q.ans?.[KEYS.indexOf(k)] === 'T' ? 'Đúng' : q.ans?.[KEYS.indexOf(k)] === 'F' ? 'Sai' : '?'}`).join(' · ');
+  if (t === 'fill') return acceptedAnswers(q).join('  |  ');
+  if (t === 'num') return acceptedAnswers(q).join('  |  ') + (+q.tol ? ` (± ${q.tol})` : '');
+  return q.ans || '';
+}
+
 export function buildPlan(questions, shuffleQ, shuffleA, rnd = Math.random) {
   const ids = questions.map((q) => q.id);
   const qOrder = shuffleQ ? shuffle(ids, rnd) : ids;
   const oOrder = {};
   for (const q of questions) {
     const ks = KEYS.filter((k) => String(q[k] || '').trim() !== '');
-    oOrder[q.id] = shuffleA ? shuffle(ks, rnd) : ks;
+    oOrder[q.id] = shuffleA && qtype(q) === 'mc' ? shuffle(ks, rnd) : ks; // chỉ đảo đáp án của câu trắc nghiệm
   }
   return { qOrder, oOrder };
 }
 export function grade(questions, answers) {
-  let correct = 0, wrong = 0, blank = 0; const wrongIds = [];
+  let correct = 0, wrong = 0, partial = 0, blank = 0, sum = 0; const wrongIds = [];
   for (const q of questions) {
-    const a = (answers || {})[q.id];
-    if (!a) blank++; else if (a === q.ans) correct++; else { wrong++; wrongIds.push(q.id); }
+    const { answered, credit } = gradeQuestion(q, (answers || {})[q.id]);
+    if (!answered) blank++; else if (credit >= 1) correct++; else { if (credit > 0) partial++; else wrong++; wrongIds.push(q.id); }
+    sum += credit;
   }
   const total = questions.length;
-  return { correct, wrong, blank, total, wrongIds, score: total ? Math.round((correct / total) * 1000) / 100 : 0 };
+  return { correct, wrong, partial, blank, total, wrongIds, score: total ? Math.round((sum / total) * 1000) / 100 : 0 };
 }
 
 // ---------- Quyền & lịch ----------
@@ -465,19 +542,50 @@ export function attemptsToRows(list) {
   }));
 }
 
-/** Trang HTML để in/lưu PDF. withAnswers=true: đánh dấu đáp án đúng (gạch chân) + lời giải. */
-export function questionsToPrintHtml(title, qs, { withAnswers = true, imgs, math = 'text' } = {}) {
+/** Số cột để xếp các đáp án của một câu trên giấy: 4 (đáp án rất ngắn) · 3 · 2 · 1 (đáp án dài, nhiều dòng, mã nguồn). */
+export function optCols(q, availPx = 680) {
+  const k = 680 / availPx; // cột hẹp hơn → ít đáp án mỗi hàng hơn
+  const ks = KEYS.filter((k) => String(q[k] || '').trim());
+  if (ks.length < 2 || ks.some((k) => /```|\n/.test(q[k]))) return 1;
+  const nmax = ks.length > 4 ? 3 : 4;
+  const imgs = ks.filter((k) => /\(img:/.test(q[k]));
+  if (imgs.length === ks.length) { const w = Math.max(...ks.map((k) => +((String(q[k]).match(/!\[(\d*)\]/) || [])[1]) || 300)); const w2 = w * 0.85 * k; return Math.min(nmax, w2 <= 120 ? 4 : w2 <= 200 ? 3 : w2 <= 300 ? 2 : 1); }
+  if (imgs.length) return 1;
+  const max = Math.max(...ks.map((x) => plainText(q[x]).length)) * k;
+  return Math.min(nmax, max <= 14 ? 4 : max <= 22 ? 3 : max <= 40 ? 2 : 1);
+}
+const tfLetters = (ans) => [...String(ans || '')].map((c) => (c === 'T' ? 'Đ' : c === 'F' ? 'S' : '')).join('');
+
+/** Trang HTML để in/lưu PDF theo bố cục đề thi gọn (chữ 11,5pt, đáp án xếp 2–4 cột, tùy chọn 2 cột/trang).
+ *  withAnswers=true: đáp án đúng đậm + gạch chân, có lời giải và BẢNG ĐÁP ÁN cuối bài. math: 'katex' | 'text'. cols: 1 | 2 (số cột trên trang). */
+export function questionsToPrintHtml(title, qs, { withAnswers = true, imgs, math = 'text', cols = 1 } = {}) {
   const T = (x) => (math === 'text' ? mathToText(x) : x);
-  const body = qs.map((q, i) => `<div class="q"><p class="qt"><b>Câu ${i + 1}.</b> ${richText(T(q.q), imgs)}</p>${KEYS.filter((k) => q[k]).map((k) => `<p class="o"><b${withAnswers && k === q.ans ? ' class="ok"' : ''}>${k}.</b> ${richText(T(q[k]), imgs)}</p>`).join('')}${withAnswers ? `<p class="a">Đáp án: <b>${q.ans}</b></p>${q.exp ? `<p class="e"><i>Lời giải:</i> ${richText(T(q.exp), imgs)}</p>` : ''}` : ''}</div>`).join('');
+  const R = (x) => richText(T(x), imgs);
+  const body = qs.map((q, i) => {
+    const t = qtype(q), ks = KEYS.filter((k) => String(q[k] || '').trim());
+    let inner;
+    if (t === 'mc') inner = `<div class="opts c${optCols(q)}">${ks.map((k) => `<div class="o"><b${withAnswers && k === q.ans ? ' class="ok"' : ''}>${k}.</b> ${R(q[k])}</div>`).join('')}</div>`;
+    else if (t === 'tf') inner = `<div class="opts c1">${ks.map((k) => `<div class="o"><b>${k.toLowerCase()})</b> ${R(q[k])}${withAnswers ? ` <span class="tfa">(${tfLetters(q.ans)[KEYS.indexOf(k)] === 'Đ' ? 'Đúng' : 'Sai'})</span>` : ''}</div>`).join('')}</div>`;
+    else inner = withAnswers ? `<div class="o">Đáp án: <b class="ok">${esc(answerText(q))}</b></div>` : '<div class="o dots">Đáp án: …………………………………</div>';
+    return `<div class="q"><div class="qt"><b>Câu ${i + 1}.</b>${t !== 'mc' ? ` <em>[${QTYPES[t]}]</em>` : ''} ${R(q.q)}</div>${inner}${withAnswers && q.exp ? `<div class="e"><i>Lời giải:</i> ${R(q.exp)}</div>` : ''}</div>`;
+  }).join('');
+  const key = withAnswers ? `<div class="key"><b>BẢNG ĐÁP ÁN</b><div class="keys">${qs.map((q, i) => `<span><b>${i + 1}</b> ${qtype(q) === 'mc' ? esc(q.ans || '?') : qtype(q) === 'tf' ? tfLetters(q.ans) : esc(answerText(q))}</span>`).join('')}</div></div>` : '';
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-@page{size:A4;margin:16mm}body{font:12pt/1.5 "Times New Roman",serif;color:#000;margin:0}h1{text-align:center;font-size:16pt;margin:0 0 12pt}
-.q{break-inside:avoid;margin:0 0 12pt}.q p{margin:2pt 0;white-space:pre-wrap}.o{padding-left:18pt}.ok{text-decoration:underline}.a{color:#075}.e{font-size:11pt}
-pre.code{font:10pt/1.35 Consolas,"DejaVu Sans Mono",monospace;background:#f3f3f3;border:1px solid #ccc;padding:6pt;margin:4pt 0;white-space:pre;break-inside:avoid}code{font-family:Consolas,"DejaVu Sans Mono",monospace}
-.qimg{max-width:100%;max-height:70mm}</style>${math === 'katex' ? '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>' : ''}</head><body><h1>${esc(title)}</h1>${body}</body></html>`;
+@page{size:A4;margin:12mm 13mm}*{box-sizing:border-box}body{font:11.5pt/1.32 "Times New Roman",Times,serif;color:#000;margin:0}
+h1{text-align:center;font-size:14pt;margin:0 0 5pt;text-transform:uppercase}
+.qs{column-count:${cols === 2 ? 2 : 1};column-gap:9mm}
+.q{break-inside:avoid;margin:0 0 5pt}.qt{margin:0 0 1.5pt;white-space:pre-wrap;word-break:break-word}.qt em{font-style:normal;font-size:9.5pt;color:#555}
+.opts{display:grid;column-gap:10pt;row-gap:0;padding-left:11pt}.opts.c1{grid-template-columns:1fr}.opts.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.opts.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.opts.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.o{white-space:pre-wrap;word-break:break-word}.o b.ok{text-decoration:underline;font-weight:700}.tfa{font-size:10pt;color:#075;font-weight:700}.dots{padding-left:11pt;color:#444}
+.e{font-size:10pt;padding-left:11pt;margin-top:1.5pt;color:#333}
+.key{break-inside:avoid;margin-top:8pt;border-top:1px solid #000;padding-top:4pt;column-span:all}.keys{display:flex;flex-wrap:wrap;gap:2pt 12pt;font-size:10.5pt}.keys span b{margin-right:2pt}
+pre.code{font:9.5pt/1.3 Consolas,"DejaVu Sans Mono",monospace;background:#f5f5f5;border:1px solid #ccc;padding:3pt 5pt;margin:2pt 0;white-space:pre;break-inside:avoid;overflow:hidden}code{font-family:Consolas,"DejaVu Sans Mono",monospace}
+.qimg{max-width:100%;max-height:34mm;vertical-align:middle;border:0;padding:0;border-radius:0}
+</style>${math === 'katex' ? '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>' : ''}</head><body><h1>${esc(title)}</h1><div class="qs">${body}${key}</div></body></html>`;
 }
 
 /** Khóa để phát hiện câu trùng: nội dung đề + các đáp án (bỏ khác biệt hoa/thường, khoảng trắng). */
-export const dupKey = (q) => [q.q, q.A, q.B, q.C, q.D].map((x) => stripImages(x || '').toLowerCase().replace(/\s+/g, ' ').trim()).join('|');
+export const dupKey = (q) => [q.q, ...KEYS.map((k) => q[k])].map((x) => String(x || '').toLowerCase().replace(/!\[[^\]]*\]/g, '![]').replace(/\s+/g, ' ').trim()).join('|'); // ảnh so theo mã nội dung (không theo cỡ hiển thị)
 /** Bỏ dấu tiếng Việt + chữ thường, để tìm kiếm không cần gõ đúng dấu. */
 export const foldText = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
 
@@ -512,13 +620,13 @@ export const plainText = (t) => stripImages(mathToText(t));
  *  Trả { map: {chỉ số câu → chữ cái}, mode: 'num'|'seq', total } — chưa kiểm tra đáp án có tồn tại hay không. */
 export function parseAnswerString(text, qs) {
   const t = String(text ?? '').replace(/đáp án|dap an|answer/gi, ' ');
-  const pairs = [...t.matchAll(/(?:câu\s*)?(\d{1,4})\s*[.\-:)=\t ]+\s*([A-Da-d])(?![A-Za-z\u00C0-\u1EF9])/gi)];
+  const pairs = [...t.matchAll(/(?:câu\s*)?(\d{1,4})\s*[.\-:)=\t ]+\s*([A-Fa-f])(?![A-Za-z\u00C0-\u1EF9])/gi)];
   const map = {};
   if (pairs.length >= 2 || (pairs.length === 1 && /\d/.test(t))) {
     pairs.forEach((m) => { const n = +m[1]; let i = qs.findIndex((q) => q.srcNo === n); if (i < 0) i = n - 1; if (i >= 0 && i < qs.length) map[i] = m[2].toUpperCase(); });
     return { map, mode: 'num', total: pairs.length };
   }
-  const letters = [...t.matchAll(/[A-Da-d]/g)].map((m) => m[0].toUpperCase());
+  const letters = [...t.matchAll(/[A-Fa-f]/g)].map((m) => m[0].toUpperCase());
   letters.forEach((c, i) => { if (i < qs.length) map[i] = c; });
   return { map, mode: 'seq', total: letters.length };
 }

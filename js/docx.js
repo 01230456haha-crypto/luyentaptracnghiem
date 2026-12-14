@@ -1,6 +1,6 @@
 // Tạo file Word (.docx) thật ngay trong trình duyệt, không cần thư viện ngoài: gói ZIP (không nén) + XML.
 // Đáp án đúng được GẠCH CHÂN chữ cái (A./B./…) → nhập lại vào hệ thống đọc được đúng như đề giáo viên soạn.
-import { KEYS, TEXSYM, latexToText } from './lib.js';
+import { KEYS, TEXSYM, latexToText, optCols, qtype, QTYPES, answerText } from './lib.js';
 
 const enc = new TextEncoder();
 const xesc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -92,19 +92,19 @@ export function latexToOmml(src) {
 
 // ---------- Đoạn văn ----------
 function run(t, o = {}) {
-  const rpr = `${o.b ? '<w:b/>' : ''}${o.i ? '<w:i/>' : ''}${o.u ? '<w:u w:val="single"/>' : ''}${o.mono ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' : ''}<w:sz w:val="${o.sz || 26}"/>`;
+  const rpr = `${o.b ? '<w:b/>' : ''}${o.i ? '<w:i/>' : ''}${o.u ? '<w:u w:val="single"/>' : ''}${o.mono ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>' : ''}<w:sz w:val="${o.sz || 22}"/>`;
   const parts = String(t).split('\t').map((seg) => `<w:t xml:space="preserve">${xesc(seg)}</w:t>`).join('<w:tab/>');
   return `<w:r><w:rPr>${rpr}</w:rPr>${parts}</w:r>`;
 }
-function para(inner, { center = false, keep = false } = {}) {
-  return `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}${center ? '<w:jc w:val="center"/>' : ''}<w:spacing w:after="80"/></w:pPr>${inner}</w:p>`;
+function para(inner, { center = false, keep = false, tabs = null, ind = 0, after = 30 } = {}) {
+  return `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}${tabs ? `<w:tabs>${tabs.map((p) => `<w:tab w:val="left" w:pos="${p}"/>`).join('')}</w:tabs>` : ''}<w:spacing w:after="${after}" w:line="247" w:lineRule="auto"/>${ind ? `<w:ind w:left="${ind}"/>` : ''}${center ? '<w:jc w:val="center"/>' : ''}</w:pPr>${inner}</w:p>`;
 }
 /** Hình (inline). Kích thước: theo gợi ý trong token (px) hoặc cỡ gốc, tối đa 480px, giữ tỉ lệ. */
 function imgRun(id, hint, ctx) {
   const im = ctx.images[id]; if (!im) return run('[hình]');
   let ref = ctx.used.get(id); if (!ref) { ref = { rid: 'rIdImg' + (ctx.used.size + 1), file: `image${ctx.used.size + 1}.${im.ext}`, ext: im.ext }; ctx.used.set(id, ref); ctx.media.push({ ref, data: im.data }); }
   const nat = im.w || 300, natH = im.h || 100;
-  const wpx = Math.max(16, Math.min(+hint > 0 ? +hint : nat, 480)), hpx = Math.max(8, Math.round(natH * (wpx / nat)));
+  const wpx = Math.max(16, Math.min(+hint > 0 ? +hint * 0.85 : nat * 0.6, ctx.cap || 480)), hpx = Math.max(8, Math.round(natH * (wpx / nat)));
   const cx = wpx * 9525, cy = hpx * 9525, n = ctx.nextId++;
   return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="${ref.file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${ref.rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 }
@@ -135,22 +135,45 @@ function optionParas(k, text, isAns, ctx) {
   const ls = String(text).split('\n');
   return [para(label + segs(ls[0], ctx)), ...ls.slice(1).map((l) => para(run('\t') + segs(l, ctx)))];
 }
+/** Các đáp án trắc nghiệm của một câu: xếp 1–4 đáp án trên một dòng bằng tab (đề thi gọn). */
+function mcOptionParas(q, ctx, colW) {
+  const ks = KEYS.filter((k) => String(q[k] || '').trim()), n = optCols(q, colW / 15);
+  if (n === 1) return ks.flatMap((k) => optionParas(k, q[k], k === q.ans, ctx));
+  const cw = Math.floor(colW / n), tabs = Array.from({ length: n - 1 }, (_, i) => 360 + (i + 1) * cw), out = [];
+  const saveCap = ctx.cap; ctx.cap = Math.max(40, Math.floor(cw / 15) - 26);
+  for (let r = 0; r < ks.length; r += n) {
+    const row = ks.slice(r, r + n);
+    out.push(para(row.map((k, i) => (i ? run('\t') : '') + run(`${k}.`, { b: true, u: k === q.ans }) + run(' ') + segs(q[k], ctx)).join(''), { tabs, ind: 360 }));
+  }
+  ctx.cap = saveCap; return out;
+}
 
-export function buildQuestionsDocx(title, qs, { intro = [], images = {}, mathText = false } = {}) {
-  const ctx = { images, used: new Map(), media: [], nextId: 1, mathText };
-  const body = [para(run(title, { b: true, sz: 32 }), { center: true })];
-  intro.forEach((l) => body.push(para(run(l, { i: true, sz: 22 }))));
-  if (intro.length) body.push(para(run('')));
+export function buildQuestionsDocx(title, qs, { intro = [], images = {}, mathText = false, cols = 1 } = {}) {
+  const ctx = { images, used: new Map(), media: [], nextId: 1, mathText, cap: 480 };
+  const PAGE_W = 11906 - 2 * 850, GAP = 454, colW = cols === 2 ? Math.floor((PAGE_W - GAP) / 2) : PAGE_W;
+  ctx.cap = Math.min(480, Math.floor(colW / 15) - 40);
+  const sect = (n, last) => `<w:sectPr>${last && cols === 2 ? '<w:type w:val="continuous"/>' : ''}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" w:header="500" w:footer="500" w:gutter="0"/><w:cols ${n === 2 ? `w:num="2" w:space="${GAP}"` : 'w:num="1"'}/></w:sectPr>`;
+  const body = [para(run(title, { b: true, sz: 28 }), { center: true, after: 60 })];
+  intro.forEach((l) => body.push(para(run(l, { i: true, sz: 20 }))));
+  if (cols === 2) body.push(`<w:p><w:pPr>${sect(1, false)}</w:pPr></w:p>`); // tiêu đề 1 cột, nội dung 2 cột
   qs.forEach((q, i) => {
-    const qp = textParas(q.q, ctx, run(`Câu ${i + 1}. `, { b: true }));
+    const t = qtype(q), tag = t === 'mc' ? '' : run(`[${QTYPES[t]}] `, { b: true });
+    const qp = textParas(q.q, ctx, run(`Câu ${i + 1}. `, { b: true }) + tag);
     qp[0] = qp[0].replace('<w:pPr>', '<w:pPr><w:keepNext/>'); body.push(...qp);
-    KEYS.filter((k) => q[k]).forEach((k) => body.push(...optionParas(k, q[k], k === q.ans, ctx)));
+    if (t === 'mc') body.push(...mcOptionParas(q, ctx, colW));
+    else if (t === 'tf') {
+      KEYS.filter((k) => String(q[k] || '').trim()).forEach((k) => body.push(para(run(`${k.toLowerCase()}) `, { b: true }) + segs(q[k], ctx), { ind: 360 })));
+      body.push(para(run('Đáp án: ', { i: true }) + run([...String(q.ans || '')].map((c) => (c === 'T' ? 'Đ' : c === 'F' ? 'S' : '')).join(''), { b: true }), { ind: 360 }));
+    } else {
+      body.push(para(run('Đáp án: ', { i: true }) + run(answerText(q).replace(/\s*\(± .*\)$/, '').replace(/\s+\|\s+/g, '|'), { b: true }), { ind: 360 }));
+      if (t === 'num' && +q.tol) body.push(para(run(`Sai số: ${q.tol}`, { i: true }), { ind: 360 }));
+    }
     if (q.exp) body.push(...textParas(q.exp, ctx, run('Lời giải: ', { i: true })));
-    body.push(para(run('')));
+    body.push(para(run('', { sz: 8 }), { after: 20 }));
   });
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
-  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
-  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"/><w:sz w:val="26"/><w:szCs w:val="26"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`;
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body.join('')}${sect(cols, true)}</w:body></w:document>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="vi-VN"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`;
   const exts = [...new Set(ctx.media.map((m) => m.ref.ext))];
   const MT = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', gif: 'image/gif' };
   const types = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${exts.map((e) => `<Default Extension="${e}" ContentType="${MT[e] || 'image/png'}"/>`).join('')}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;

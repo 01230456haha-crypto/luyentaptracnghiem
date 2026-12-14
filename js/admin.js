@@ -4,7 +4,7 @@ import { state, go, DEFAULT_SETTINGS } from './state.js';
 import { esc, byName, MODES, audienceOf, inheritedFolder } from './lib.js';
 import { getFolders, getQuizzes, getContentFull, saveImages, deleteQuizContent, getAll, createQuiz, pathOf, descendantIds } from './data.js';
 import { ic } from './icons.js';
-import { toast, modal, confirmBox, promptBox, loading, empty, downloadBlob, readFile } from './ui.js';
+import { toast, modal, confirmBox, promptBox, loading, empty, downloadBlob, readFile, withProgress, store } from './ui.js';
 import { tabsHtml, audienceChips, folderChips, assignModal, applyAssign, applyAssignFolders, copyQuizLink } from './adminui.js';
 
 const nameOf = (t, x) => (t === 'folder' ? x.name : x.title);
@@ -51,19 +51,23 @@ export async function renderExplorer(root, p) {
   const drawSel = () => {
     const el = root.querySelector('#selbar'); if (!el) return;
     const keys = keysHere(); if (!keys.length) { el.innerHTML = ''; return; }
-    el.innerHTML = `<div class="selbar ${sel.size ? '' : 'light'}"><label class="chk"><input type="checkbox" id="selAll" ${sel.size && keys.every((k) => sel.has(k)) ? 'checked' : ''}><b>${sel.size ? `Đã chọn ${sel.size}/${keys.length}` : `Chọn tất cả (${keys.length})`}</b></label>${sel.size ? `<button class="btn primary sm" id="bulkAssign">${ic('send', 15)} Giao bài</button><button class="btn sm" id="bulkClear">Bỏ chọn</button>` : ''}</div>`;
+    el.innerHTML = `<div class="selbar ${sel.size ? '' : 'light'}"><label class="chk"><input type="checkbox" id="selAll" ${sel.size && keys.every((k) => sel.has(k)) ? 'checked' : ''}><b>${sel.size ? `Đã chọn ${sel.size}/${keys.length}` : `Chọn tất cả (${keys.length})`}</b></label>${sel.size ? `<button class="btn primary sm" id="bulkAssign">${ic('send', 15)} Giao bài</button><button class="btn sm" id="bulkCopy">${ic('copy', 15)} Sao chép</button><button class="btn sm" id="bulkMove">${ic('move', 15)} Di chuyển</button><button class="btn danger sm" id="bulkDel">${ic('trash', 15)} Xóa</button><button class="btn sm ghost" id="bulkClear">Bỏ chọn</button>` : ''}</div>`;
   };
 
+  // ---------- Sắp xếp danh sách (thư mục luôn đứng trước đề) ----------
+  const SORTS = { name: ['Tên A → Z', byName], nameD: ['Tên Z → A', (a, b) => byName(b, a)], new: ['Mới tạo nhất', (a, b) => (b.createdAt || 0) - (a.createdAt || 0)], old: ['Cũ nhất', (a, b) => (a.createdAt || 0) - (b.createdAt || 0)], upd: ['Mới sửa gần đây', (a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)], cnt: ['Nhiều câu nhất', (a, b) => (b.count ?? b.n ?? 0) - (a.count ?? a.n ?? 0) || byName(a, b)] };
+  let sortKey = SORTS[store.get('quiz_sort')] ? store.get('quiz_sort') : 'name';
   function draw() {
     const here = fid ? folders.find((f) => f.id === fid) : null;
     if (fid && !here) { root.innerHTML = `<div class="card pad">${empty('alert', 'Không tìm thấy thư mục')}</div>`; return; }
-    const subs = folders.filter((f) => (f.parentId || null) === fid).sort(byName);
-    const qs = quizzes.filter((q) => (q.folderId || null) === fid).sort(byName);
+    const cmp = SORTS[sortKey][1];
+    const subs = folders.filter((f) => (f.parentId || null) === fid).map((f) => ({ ...f, n: quizzes.filter((q) => q.folderId === f.id).length + folders.filter((x) => x.parentId === f.id).length })).sort(cmp);
+    const qs = quizzes.filter((q) => (q.folderId || null) === fid).sort(cmp);
     const crumbs = pathOf(folders, fid);
     const chk = (key) => `<label class="chk"><input type="checkbox" data-sel="${key}" ${sel.has(key) ? 'checked' : ''}></label>`;
     root.innerHTML = `<div class="page-h"><div><h1 class="ptitle">${here ? esc(here.name) : 'Đề thi'}</h1>
         <div class="crumbs">${ic('home', 15)}<a href="#/admin/exams">Tất cả</a>${crumbs.map((c) => `<span>/</span><a href="#/admin/f/${c.id}">${esc(c.name)}</a>`).join('')}</div></div>
-        <div class="row"><button class="btn" id="newFolder">${ic('folder', 16)} Thư mục mới</button><button class="btn primary" id="newQuiz">${ic('plus', 16)} Tạo đề mới</button></div></div>
+        <div class="row"><label class="sortbox" title="Sắp xếp danh sách">${ic('list', 16)}<select id="sortSel" class="input" aria-label="Sắp xếp danh sách">${Object.entries(SORTS).map(([k, [t]]) => `<option value="${k}" ${k === sortKey ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="btn" id="newFolder">${ic('folder', 16)} Thư mục mới</button><button class="btn primary" id="newQuiz">${ic('plus', 16)} Tạo đề mới</button></div></div>
       ${quizzes.some((q) => audienceOf(q) === 'none' && !inheritedFolder(q, folders)) ? `<div class="note warn" style="margin-top:0">${ic('lock', 16)}<span><b>${quizzes.filter((q) => audienceOf(q) === 'none' && !inheritedFolder(q, folders)).length}</b> đề chưa giao nên học viên chưa thấy. Tick chọn đề hoặc thư mục rồi bấm <b>Giao bài</b>.</span></div>` : ''}
       <div id="selbar"></div>
       ${subs.length || qs.length ? `<div class="card list-card">
@@ -71,7 +75,7 @@ export async function renderExplorer(root, p) {
           <button class="btn icon ghost" data-menu="folder" data-id="${f.id}" aria-label="Thao tác">${ic('more')}</button></div>`).join('')}
         ${qs.map((q) => `<div class="row-item">${chk('q:' + q.id)}<a class="ri-main" href="#/admin/quiz/${q.id}"><span class="ri-ic mode-${q.mode}">${ic('file', 20)}</span><div class="ri-b"><b>${esc(q.title)}</b>
           <span class="muted">${q.count || 0} câu · ${q.minutes > 0 ? q.minutes + ' phút' : 'không giới hạn giờ'} · ${q.mode === 'practice' ? 'Luyện tập' : 'Kiểm tra'}</span>
-          <div class="chips-inline">${audienceChips(q, folders)}${q.hidden ? '<span class="tag warn">Đang ẩn</span>' : ''}</div></div></a>
+          <div class="chips-inline">${audienceChips(q, folders)}${q.hidden ? '<span class="tag warn" title="Học viên tạm thời không thấy đề này. Việc giao bài vẫn được giữ nguyên.">Đang ẩn · vẫn giữ việc giao</span>' : ''}</div></div></a>
           <button class="btn icon ghost" data-menu="quiz" data-id="${q.id}" aria-label="Thao tác">${ic('more')}</button></div>`).join('')}</div>`
       : `<div class="card pad">${empty('folder', 'Thư mục này đang trống', 'Hãy tạo đề mới hoặc thư mục con.')}</div>`}`;
     drawSel();
@@ -82,6 +86,9 @@ export async function renderExplorer(root, p) {
       const menu = e.target.closest('[data-menu]');
       if (menu) return itemMenu(menu.dataset.menu, menu.dataset.id);
       if (e.target.closest('#bulkClear')) { sel.clear(); return draw(); }
+      if (e.target.closest('#bulkDel')) { try { await bulkOp('del'); } catch (err) { toast(err.message, 'error'); } return; }
+      if (e.target.closest('#bulkMove')) { try { await bulkOp('move'); } catch (err) { toast(err.message, 'error'); } return; }
+      if (e.target.closest('#bulkCopy')) { try { await bulkOp('copy'); } catch (err) { toast(err.message, 'error'); } return; }
       if (e.target.closest('#bulkAssign')) {
         const fids = [...sel].filter((k) => k.startsWith('f:')).map((k) => k.slice(2)), qids = [...sel].filter((k) => k.startsWith('q:')).map((k) => k.slice(2));
         const v = await assignModal({ title: `Giao bài cho ${sel.size} mục`, withGuest: !fids.length }); if (!v) return;
@@ -103,6 +110,7 @@ export async function renderExplorer(root, p) {
     } catch (err) { toast(err.message, 'error'); }
   };
   root.onchange = (e) => {
+    if (e.target.id === 'sortSel') { sortKey = e.target.value; store.set('quiz_sort', sortKey); draw(); return; }
     if (e.target.id === 'selAll') { const keys = keysHere(); if (e.target.checked) keys.forEach((k) => sel.add(k)); else sel.clear(); draw(); return; }
     const c = e.target.closest('[data-sel]'); if (!c) return;
     c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); drawSel();
@@ -110,7 +118,7 @@ export async function renderExplorer(root, p) {
 
   async function itemMenu(t, id) {
     const item = (t === 'folder' ? folders : quizzes).find((x) => x.id === id); if (!item) return;
-    const ops = [['open', 'Mở', 'right'], ['assign', 'Giao bài…', 'send'], ['link', 'Sao chép link đề', 'link'], ['rename', 'Đổi tên', 'edit'], ['move', 'Di chuyển tới…', 'move'], ['copy', 'Sao chép tới…', 'copy'], ['dup', 'Nhân bản tại chỗ', 'copy'], ['del', 'Xóa', 'trash']].filter(([k]) => k !== 'link' || t === 'quiz');
+    const ops = [['open', 'Mở', 'right'], ['assign', 'Giao bài…', 'send'], ['link', 'Sao chép link đề', 'link'], ...(t === 'quiz' ? [['hide', item.hidden ? 'Hiện đề lại cho học viên' : 'Ẩn đề (vẫn giữ việc giao)', item.hidden ? 'eye' : 'lock']] : []), ['rename', 'Đổi tên', 'edit'], ['move', 'Di chuyển tới…', 'move'], ['copy', 'Sao chép tới…', 'copy'], ['dup', 'Nhân bản tại chỗ', 'copy'], ['del', 'Xóa', 'trash']].filter(([k]) => k !== 'link' || t === 'quiz');
     modal({
       title: nameOf(t, item), hideOk: true, cancelText: 'Đóng',
       html: `<div class="stack">${ops.map(([k, n, i]) => `<button class="btn block left ${k === 'del' ? 'danger-o' : ''}" data-op="${k}">${ic(i, 16)} ${n}</button>`).join('')}</div>`,
@@ -121,12 +129,53 @@ export async function renderExplorer(root, p) {
       }),
     });
   }
+  /** Sao chép / di chuyển / xóa nhiều mục đã chọn (đề và thư mục), có thanh tiến trình %. */
+  async function bulkOp(op) {
+    const items = [...sel].map((k) => (k.startsWith('f:') ? ['folder', folders.find((f) => f.id === k.slice(2))] : ['quiz', quizzes.find((q) => q.id === k.slice(2))])).filter(([, x]) => x);
+    if (!items.length) return;
+    const selF = items.filter(([t]) => t === 'folder').map(([, x]) => x), selQ = items.filter(([t]) => t === 'quiz').map(([, x]) => x);
+    const allF = new Set(); selF.forEach((f) => descendantIds(folders, f.id).forEach((id) => allF.add(id)));       // mọi thư mục bị ảnh hưởng (kể cả con)
+    const topQ = selQ.filter((q) => !allF.has(q.folderId));                                                          // đề được chọn riêng (không nằm trong thư mục cũng được chọn)
+    const topF = selF.filter((f) => !allF.has(f.parentId) || selF.every((g) => g.id === f.id || !descendantIds(folders, g.id).has(f.id)));
+    const inside = quizzes.filter((q) => allF.has(q.folderId));
+    if (op === 'del') {
+      const ok = await confirmBox(`Xóa ${selQ.length} đề và ${selF.length} thư mục đã chọn?${selF.length ? `\nBao gồm ${allF.size - selF.length} thư mục con và ${inside.length} đề bên trong.` : ''}\nLịch sử làm bài của học viên vẫn được giữ.`, `Xóa ${items.length} mục`, true);
+      if (!ok) return;
+      const delQ = [...new Map([...topQ, ...inside].map((q) => [q.id, q])).values()], total = delQ.length + allF.size;
+      await withProgress('Đang xóa đề thi và thư mục', async (set) => {
+        let n = 0;
+        for (const q of delQ) { set((n++ / total) * 100, `Đang xóa đề: ${q.title}`); await F.deleteDoc(F.doc(db, 'quizzes', q.id)); await deleteQuizContent(q.id); }
+        for (const id of allF) { set((n++ / total) * 100, 'Đang xóa thư mục…'); await F.deleteDoc(F.doc(db, 'folders', id)); }
+      });
+      toast(`Đã xóa ${items.length} mục.`, 'success');
+    } else if (op === 'move') {
+      const dest = await pickFolder(`Di chuyển ${items.length} mục tới`, folders, allF); if (dest === null) return;
+      const total = topQ.length + topF.length;
+      await withProgress('Đang di chuyển', async (set) => {
+        let n = 0;
+        for (const q of topQ) { set((n++ / total) * 100, `Đang chuyển: ${q.title}`); await F.updateDoc(F.doc(db, 'quizzes', q.id), { folderId: dest || null }); }
+        for (const f of topF) { set((n++ / total) * 100, `Đang chuyển thư mục: ${f.name}`); await F.updateDoc(F.doc(db, 'folders', f.id), { parentId: dest || null }); }
+      });
+      toast('Đã di chuyển.', 'success');
+    } else if (op === 'copy') {
+      const dest = await pickFolder(`Sao chép ${items.length} mục tới`, folders, new Set()); if (dest === null) return;
+      const total = topQ.length + topF.length;
+      await withProgress('Đang sao chép (kể cả hình ảnh)', async (set) => {
+        let n = 0;
+        for (const q of topQ) { set((n++ / total) * 100, `Đang sao chép: ${q.title}`); await copyQuiz(q, dest, (q.folderId || '') === (dest || '') ? q.title + ' (bản sao)' : q.title); }
+        for (const f of topF) { set((n++ / total) * 100, `Đang sao chép thư mục: ${f.name}`); await copyFolder(f, dest, folders, quizzes, (f.parentId || '') === (dest || '') ? f.name + ' (bản sao)' : f.name); }
+      });
+      toast('Đã sao chép.', 'success');
+    }
+    sel.clear(); await load();
+  }
   async function doOp(op, t, item) {
     const isF = t === 'folder';
     const ex = isF ? descendantIds(folders, item.id) : new Set();
     if (op === 'open') return go(isF ? '/admin/f/' + item.id : '/admin/quiz/' + item.id);
     if (op === 'link') return copyQuizLink(item.id);
-    if (op === 'assign') {
+    if (op === 'hide') { await F.updateDoc(F.doc(db, 'quizzes', item.id), { hidden: !item.hidden }); toast(item.hidden ? 'Đã hiện đề lại.' : 'Đã ẩn đề — việc giao bài vẫn được giữ nguyên.', 'success'); }
+    else if (op === 'assign') {
       const v = await assignModal(isF
         ? { title: `Giao cả thư mục "${item.name}"`, withGuest: false, value: { audience: item.audience || 'none', allowedClasses: item.allowedClasses, allowedUsers: item.allowedUsers } }
         : { title: `Giao bài: ${item.title}`, value: { audience: audienceOf(item), allowedClasses: item.allowedClasses, allowedUsers: item.allowedUsers, guest: item.guest } });
